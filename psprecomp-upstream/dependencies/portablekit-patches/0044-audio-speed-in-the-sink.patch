@@ -1,0 +1,96 @@
+Audio speed following done in the sink, not by SDL: the ring is read at a
+fractional step with cubic (Catmull-Rom) interpolation; SDL_SetAudioStreamFrequencyRatio
+changed at each device request made fast, faint clicks (owner 2026-11-30:
+"tiny stones"; gone with <prefix>_AUDIO_NO_DRIFT). Needs 0043. (2026-11-30)
+
+--- a/host/audio/audio_sink.cpp
++++ b/host/audio/audio_sink.cpp
+@@ -35,6 +35,10 @@
+ // the ring is, within +-0.5% (inaudible), so the two stay in step; and the
+ // amount kept ahead grows to cover the largest piece the device takes at once
+ // (Bluetooth takes large, uneven pieces). <prefix>_AUDIO_NO_DRIFT turns it off.
++// The speed change is done here, by reading the ring at a fractional step with
++// cubic interpolation (2026-11-30): handing it to SDL as a new frequency ratio
++// at each device request made fast, faint clicks (owner: "tiny stones"; gone
++// with the speed following off).
+ constexpr double kMaxDrift = 0.005;
+ constexpr double kDriftGain = 0.05;      // speed change per target's worth of error
+ constexpr double kFillSmoothing = 0.02;  // per device request
+@@ -189,6 +193,11 @@
+     std::uint64_t pull_window{};
+     double fill_average{-1.0};
+     double ratio{1.0};
++    // The speed change: frames taken off the ring, not yet passed (stereo,
++    // interleaved; pending[0..1] is the frame before the read point), and the
++    // read point's fraction between pending frames 1 and 2.
++    std::vector<double> pending = std::vector<double>(kChannels, 0.0);
++    double phase{};
+     std::uint64_t window_snaps{};  // producers snapped forward after running dry
+ 
+     // A device request of `frames`: grows the target at once to cover it,
+@@ -279,6 +288,43 @@
+         if (window_frames >= kSampleRate) report();
+     }
+ 
++    // `frames` frames for the device at speed `ratio`: the ring read at a
++    // fractional step, each output frame a Catmull-Rom cubic through the four
++    // nearest ring frames. At speed 1 and fraction 0 a frame comes out as it
++    // went in. Ring frames are retired (limiter, dump, statistics) as the read
++    // point reaches them.
++    void resample(std::size_t frames, std::int16_t *out, double ratio) {
++        const std::size_t have = pending.size() / kChannels;
++        const auto last = static_cast<std::size_t>(phase + static_cast<double>(frames - 1u) * ratio);
++        const std::size_t need = last + 4u;  // the frame before, the pair around the point, the one after
++        if (need > have) {
++            const std::size_t more = need - have;
++            scratch.resize(more * kChannels);
++            retire(more, scratch.data(), true);
++            for (std::size_t i = 0; i < more * kChannels; ++i) pending.push_back(static_cast<double>(scratch[i]));
++        }
++        for (std::size_t frame = 0; frame < frames; ++frame) {
++            const double position = phase + static_cast<double>(frame) * ratio;
++            const auto whole = static_cast<std::size_t>(position);
++            const double t = position - static_cast<double>(whole);
++            const std::size_t base = (whole + 1u) * kChannels;  // pending frame 1 is the read point at 0
++            for (std::size_t side = 0; side < kChannels; ++side) {
++                const double y0 = pending[base - kChannels + side];
++                const double y1 = pending[base + side];
++                const double y2 = pending[base + kChannels + side];
++                const double y3 = pending[base + 2u * kChannels + side];
++                const double value =
++                    y1 + 0.5 * t * (y2 - y0 + t * (2.0 * y0 - 5.0 * y1 + 4.0 * y2 - y3 + t * (3.0 * (y1 - y2) + y3 - y0)));
++                out[frame * kChannels + side] =
++                    static_cast<std::int16_t>(std::clamp(std::lround(value), -32768L, 32767L));
++            }
++        }
++        phase += static_cast<double>(frames) * ratio;
++        const auto advance = static_cast<std::size_t>(phase);
++        phase -= static_cast<double>(advance);
++        pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(advance * kChannels));
++    }
++
+     void report() {
+         const double rms = std::sqrt(window_energy / static_cast<double>(window_frames * kChannels));
+         ++seconds;
+@@ -318,15 +364,12 @@
+     impl->note_pull(frames);
+     const std::uint64_t fill = impl->write_end > impl->read_position ? impl->write_end - impl->read_position : 0u;
+     const double ratio = impl->follow(fill);
+-    impl->scratch.resize(frames * kChannels);
+-    impl->retire(frames, impl->scratch.data(), true);
+-    SDL_PutAudioStreamData(stream, impl->scratch.data(), static_cast<int>(frames * kChannels * 2u));
+-    // The device's speed for what follows (SDL resamples smoothly; its locks
+-    // are recursive, so this is safe inside the stream's own callback).
+-    if (std::abs(ratio - impl->ratio) >= 0.0001 || (ratio == 1.0 && impl->ratio != 1.0)) {
+-        impl->ratio = ratio;
+-        SDL_SetAudioStreamFrequencyRatio(stream, static_cast<float>(ratio));
+-    }
++    impl->ratio = ratio;
++    static std::vector<std::int16_t> output;
++    output.resize(frames * kChannels);
++    if (drift_follow()) impl->resample(frames, output.data(), ratio);
++    else impl->retire(frames, output.data(), true);
++    SDL_PutAudioStreamData(stream, output.data(), static_cast<int>(frames * kChannels * 2u));
+ }
+ #endif
+ 
