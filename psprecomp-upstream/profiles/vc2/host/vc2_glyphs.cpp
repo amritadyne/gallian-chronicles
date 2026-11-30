@@ -74,6 +74,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -663,8 +664,12 @@ void mouse(Canvas &c, const Cell &cell, int button) {
     box(c, cx, (cy - hh + split) / 2.0f, 0.2f, (split - (cy - hh)) / 2.0f, 0.0f, kKeyEdge);
 }
 
-// PlayStation: the face buttons stay as they are; L and R become L1 and R1,
-// SELECT and START become SHARE and OPTIONS (DualShock 4 names).
+void ps_face(Canvas &c, const Cell &cell);
+
+// PlayStation: the face buttons drawn as a modern pad's (a dark disc, the
+// symbol in its colour; 2026-11-30, owner: the PSP's own white outlines looked
+// poor next to the other devices' prompts); L and R become L1 and R1, SELECT
+// and START become SHARE and OPTIONS (DualShock 4 names).
 void paint_playstation(Canvas &c, const Cell &cell) {
     const float cx = (cell.x0 + cell.x1) / 2.0f, cy = (cell.y0 + cell.y1) / 2.0f;
     const float hw = (cell.x1 - cell.x0) / 2.0f, hh = (cell.y1 - cell.y0) / 2.0f;
@@ -694,7 +699,14 @@ void paint_playstation(Canvas &c, const Cell &cell) {
         text(c, cell.button == kSelect ? "SHARE" : "OPTIONS", cx, cy, cap, hw * 2.0f, kWhite);
         break;
     }
-    default: break;  // circle, triangle, square, cross: as drawn
+    case kCircle:
+    case kCross:
+    case kSquare:
+    case kTriangle:
+        c.clear(cell.cx0, cell.cy0, cell.cx1, cell.cy1);
+        ps_face(c, cell);
+        break;
+    default: break;
     }
 }
 
@@ -1141,6 +1153,60 @@ bool paint_square_symbol(Canvas &c, Device device, float ox, float oy) {
     return true;
 }
 
+// Prompt image cache (experimental, 2026-11-30; settings vc2.prompt_cache,
+// VC2_PROMPT_CACHE). Reported: with Modern controls the game froze for a
+// moment going in and out of aiming. The prompts change there (Square's
+// prompt is the R shoulder in Action Mode), which makes the renderer drop and
+// rebuild every prompt sheet: the texture pack's image decoded from disk
+// again and the prompts painted again, on the render thread. With the cache
+// on, each sheet's painted image is kept per device and mode the first time
+// it is made, and handed back at once afterwards (no pack decode, no paint).
+// Keyed by the sheet's address and content, the prompt variant, the controls
+// preset and the scale; at most 48 images.
+[[nodiscard]] bool prompt_cache_on() {
+    return options::get(options::Key::PromptCache) == "on";
+}
+using PromptCacheKey = std::tuple<std::uint32_t, std::uint64_t, int, int, std::uint32_t>;
+struct PromptCacheEntry {
+    std::uint32_t width = 0u, height = 0u;
+    std::vector<std::uint32_t> pixels;
+};
+std::map<PromptCacheKey, PromptCacheEntry> &prompt_cache() {
+    static std::map<PromptCacheKey, PromptCacheEntry> cache;
+    return cache;
+}
+std::mutex &prompt_cache_lock() {
+    static std::mutex lock;
+    return lock;
+}
+PromptCacheKey prompt_cache_key(const gpu::TextureState &texture, const std::uint32_t *texels,
+                                std::uint32_t wanted_scale) {
+    std::uint64_t hash = 1469598103934665603ull;
+    const std::size_t count = static_cast<std::size_t>(texture.width) * texture.height;
+    for (std::size_t i = 0; i < count; ++i) {
+        hash ^= texels[i];
+        hash *= 1099511628211ull;
+    }
+    return {texture.address, hash, prompts().variant, static_cast<int>(controls_preset()), wanted_scale};
+}
+// The kept image for this sheet, into `out`; false when there is none.
+bool prompt_cache_find(const PromptCacheKey &key, gpu::TextureOverrideImage &out) {
+    std::lock_guard<std::mutex> guard(prompt_cache_lock());
+    const auto found = prompt_cache().find(key);
+    if (found == prompt_cache().end()) return false;
+    out.width = found->second.width;
+    out.height = found->second.height;
+    out.pixels = found->second.pixels;
+    static std::atomic<int> told{0};
+    if (told.fetch_add(1) < 5) std::cerr << "[vc2-prompts] prompt image cache: a sheet handed back without repainting\n";
+    return true;
+}
+void prompt_cache_keep(const PromptCacheKey &key, const gpu::TextureOverrideImage &image) {
+    std::lock_guard<std::mutex> guard(prompt_cache_lock());
+    if (prompt_cache().size() >= 48u) prompt_cache().clear();
+    prompt_cache()[key] = PromptCacheEntry{image.width, image.height, image.pixels};
+}
+
 // Any 16- or 256-colour sheet holding the badge: repainted for the device.
 gpu::TextureOverrideResult lr_badge_override(const gpu::TextureState &texture, const std::uint32_t *texels,
                                              const gpu::TextureOverrideImage *pack_image, std::uint32_t wanted_scale,
@@ -1156,6 +1222,9 @@ gpu::TextureOverrideResult lr_badge_override(const gpu::TextureState &texture, c
     const Device painted =
         device == Device::Keyboard && controls_preset() != ControlsPreset::Modern ? Device::PlayStation : device;
     if (places.empty() && (squares.empty() || painted == Device::PlayStation)) return Result::Ignore;
+    const bool cache = prompt_cache_on();
+    const PromptCacheKey cache_key = cache ? prompt_cache_key(texture, texels, wanted_scale) : PromptCacheKey{};
+    if (cache && prompt_cache_find(cache_key, out)) return Result::Replace;
     if (pack_image == nullptr) return Result::WantsPackImage;
     Canvas c = sheet_canvas(texels, texture.width, texture.height, pack_image, wanted_scale);
     for (const auto &[x, y] : places) paint_lr_badge(c, painted, static_cast<float>(x), static_cast<float>(y));
@@ -1165,6 +1234,7 @@ gpu::TextureOverrideResult lr_badge_override(const gpu::TextureState &texture, c
     out.width = c.side;
     out.height = static_cast<std::uint32_t>(std::lround(c.scale * static_cast<float>(texture.height)));
     out.pixels.assign(c.pixels.begin(), c.pixels.begin() + static_cast<std::ptrdiff_t>(out.width) * out.height);
+    if (cache) prompt_cache_keep(cache_key, out);
     static std::atomic<int> told{0};
     if (told.fetch_add(1) < 40)
         std::cerr << "[vc2-prompts] L/R badge (" << places.size() << "), square symbol (" << squares_painted << ") in "
@@ -1260,6 +1330,9 @@ gpu::TextureOverrideResult prompt_override(const gpu::TextureState &texture, con
     // PlayStation glyphs.
     const Device painted =
         device == Device::Keyboard && controls_preset() != ControlsPreset::Modern ? Device::PlayStation : device;
+    const bool cache = prompt_cache_on();
+    const PromptCacheKey cache_key = cache ? prompt_cache_key(texture, texels, wanted_scale) : PromptCacheKey{};
+    if (cache && prompt_cache_find(cache_key, out)) return Result::Replace;
     if (pack_image == nullptr) return Result::WantsPackImage;
     Canvas c;
     bool from_original = false;
@@ -1304,6 +1377,7 @@ gpu::TextureOverrideResult prompt_override(const gpu::TextureState &texture, con
     paint(c, painted, from_original);
     out.width = out.height = c.side;
     out.pixels = std::move(c.pixels);
+    if (cache) prompt_cache_keep(cache_key, out);
     if (++p.atlases <= 40u)
         std::cerr << "[vc2-prompts] atlas at 0x" << std::hex << texture.address << std::dec << " drawn for "
                   << device_name(painted) << " at " << c.side << "x" << c.side

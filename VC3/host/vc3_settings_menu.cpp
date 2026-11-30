@@ -565,4 +565,7 @@ View view() {
 }  // namespace portablekit::vc3::settings_menu
 
 // The game's sound effect function was called (cmake/vc3_sites.cmake).
-extern "C" void vc3_sound_played(std::uint32_t id) noexcept { portablekit::vc3::settings_menu::sound_played(id); }
+// `caller` (its return address) is passed since 2026-11-30 and not used.
+extern "C" void vc3_sound_played(std::uint32_t id, [[maybe_unused]] std::uint32_t caller) noexcept {
+    portablekit::vc3::settings_menu::sound_played(id);
+}

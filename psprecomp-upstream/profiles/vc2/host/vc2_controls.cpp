@@ -600,10 +600,14 @@ void remap_inner(Runtime &rt, std::uint32_t buffer, std::uint32_t count) {
                 // the push is given at full reach, so it runs as soon as the
                 // dead zone is passed (13:03: a 5% setting changed nothing while
                 // small pushes came through below that start).
-                const float length = std::sqrt(px * px + py * py);
+                // At full reach on the PSP nub's square range: the push's longer
+                // axis at the edge, so a diagonal is a full diagonal (2026-11-30,
+                // player report: on a round gate diagonals reached ~70% of each
+                // axis and moves needing a full diagonal failed).
+                const float longer = std::max(std::fabs(px), std::fabs(py));
                 const float reach = 127.0f;
                 const auto axis = [&](float d) {
-                    return std::clamp(static_cast<int>(std::lround(128.0f + d / length * reach)), 0, 255);
+                    return std::clamp(static_cast<int>(std::lround(128.0f + d / longer * reach)), 0, 255);
                 };
                 word = static_cast<std::uint32_t>(axis(px)) | (static_cast<std::uint32_t>(axis(py)) << 8u);
             }

@@ -224,12 +224,26 @@ function(vc3_patch_morale_sites generated_dir)
         "vc3_attack_done();"
         "extern \"C\" void vc3_attack_done() noexcept;  // vc3 attack phase end site"
         "attack phase end site")
-    # The game's sound effect function (0x08816500; a0 the sound's id): told
-    # to the Settings row, which learns the menus' cursor sound from it
-    # (host/vc3_settings_menu.cpp sound_played).
+    # The game's sound effect function (0x08816500; a0 the sound's id, ra its
+    # caller): told to the Settings row, which learns the menus' cursor sound
+    # from it (host/vc3_settings_menu.cpp sound_played), and, in Target Mode,
+    # logged with its caller (2026-11-30: the grenade's refusal sound).
+    # A unit patched before 2026-11-30 passes only the id: brought up to date.
+    _vc3_unit("${generated_dir}" 08816500 sound_file)
+    if(EXISTS "${sound_file}")
+        file(READ "${sound_file}" sound_text)
+        string(REPLACE "\r\n" "\n" sound_text "${sound_text}")
+        set(sound_before "${sound_text}")
+        string(REPLACE "vc3_sound_played(ctx.gpr[4]);" "vc3_sound_played(ctx.gpr[4], ctx.gpr[31]);" sound_text "${sound_text}")
+        string(REPLACE "void vc3_sound_played(std::uint32_t id) noexcept;" "void vc3_sound_played(std::uint32_t id, std::uint32_t caller) noexcept;" sound_text "${sound_text}")
+        if(NOT sound_text STREQUAL sound_before)
+            file(WRITE "${sound_file}" "${sound_text}")
+            message(STATUS "VC3 sound site: now passes its caller")
+        endif()
+    endif()
     vc3_patch_hook("${generated_dir}" L_08816500 "ctx.gpr[29] = (ctx.gpr[29] + static_cast<std::uint32_t>(-32));"
-        "vc3_sound_played(ctx.gpr[4]);"
-        "extern \"C\" void vc3_sound_played(std::uint32_t id) noexcept;  // vc3 sound site"
+        "vc3_sound_played(ctx.gpr[4], ctx.gpr[31]);"
+        "extern \"C\" void vc3_sound_played(std::uint32_t id, std::uint32_t caller) noexcept;  // vc3 sound site"
         "sound site")
 endfunction()
 

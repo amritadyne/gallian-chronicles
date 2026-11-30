@@ -557,21 +557,27 @@ void read_gamepad(SDL_Gamepad *device, PadState &pad, int &analog_x, int &analog
 
     // Rescale the live range, otherwise leaving the dead zone snaps the stick
     // straight to a sixth of its travel.
-    const auto deflect = [&](float x, float y, std::uint8_t &out_x, std::uint8_t &out_y) {
+    // `square`: a pad's round stick filled out to the PSP nub's square range
+    // (2026-11-30, player report: on a round gate a full diagonal reached
+    // only ~70% of each axis, so moves that need a diagonal at full reach
+    // failed; PPSSPP calls this "circular stick input"). The push keeps its
+    // direction and is stretched so its longer axis carries its length.
+    const auto deflect = [&](float x, float y, std::uint8_t &out_x, std::uint8_t &out_y, bool square) {
         const float length = std::sqrt(x * x + y * y);
         if (length <= tuning.dead_zone) return;
-        const float scale = std::min((length - tuning.dead_zone) / (1.0f - tuning.dead_zone), 1.0f) / length;
-        out_x = static_cast<std::uint8_t>(std::clamp(0x80 + static_cast<int>(x * scale * 127.0f), 0, 255));
-        out_y = static_cast<std::uint8_t>(std::clamp(0x80 + static_cast<int>(y * scale * 127.0f), 0, 255));
+        float scale = std::min((length - tuning.dead_zone) / (1.0f - tuning.dead_zone), 1.0f) / length;
+        if (square) scale *= length / std::max(std::fabs(x), std::fabs(y));
+        out_x = static_cast<std::uint8_t>(std::clamp(0x80 + static_cast<int>(std::lround(x * scale * 127.0f)), 0, 255));
+        out_y = static_cast<std::uint8_t>(std::clamp(0x80 + static_cast<int>(std::lround(y * scale * 127.0f)), 0, 255));
     };
     if (tuning.right_stick_mode == settings::RightStick::Camera)
-        deflect(tuning.invert_x ? -right_x : right_x, tuning.invert_y ? -right_y : right_y, pad.right_x, pad.right_y);
+        deflect(tuning.invert_x ? -right_x : right_x, tuning.invert_y ? -right_y : right_y, pad.right_x, pad.right_y, false);
 
     const float left_x = axis(SDL_GAMEPAD_AXIS_LEFTX);
     const float left_y = axis(SDL_GAMEPAD_AXIS_LEFTY);
     std::uint8_t nub_x = 0x80u;
     std::uint8_t nub_y = 0x80u;
-    deflect(left_x, left_y, nub_x, nub_y);
+    deflect(left_x, left_y, nub_x, nub_y, true);
     analog_x += static_cast<int>(nub_x) - 0x80;
     analog_y += static_cast<int>(nub_y) - 0x80;
 }

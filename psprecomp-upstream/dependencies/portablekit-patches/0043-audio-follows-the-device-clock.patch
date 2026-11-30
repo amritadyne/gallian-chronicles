@@ -1,0 +1,142 @@
+Audio follows the device's clock: the device's playback speed tracks how full the
+ring is (within +-0.5%), so the guest's clock and the device's stay in step
+instead of drifting until the ring ran dry or overflowed (pops, worst on
+Bluetooth); the amount kept ahead grows to cover the device's largest request;
+a producer is restarted only once it is really behind. <prefix>_AUDIO_NO_DRIFT
+turns the speed following off. The audio trace shows snaps, ahead, target,
+speed. Needs 0039. (2026-11-30)
+
+--- a/host/audio/audio_sink.cpp
++++ b/host/audio/audio_sink.cpp
+@@ -24,9 +24,25 @@
+ // ~186 ms. Long enough that a slow guest frame does not underrun, short enough
+ // that the guest's audio never lags visibly behind what is on screen.
+ constexpr std::size_t kRingFrames = 8192u;
+-// The device is kept two guest buffers ahead of the write cursor.
++// The device is kept at least two guest buffers ahead of the write cursor.
+ constexpr std::size_t kPrebufferFrames = 2048u;
+ 
++// Drift (2026-11-30, players on Bluetooth and the owner's headphones: pops).
++// The guest writes on the kernel's clock, the device plays on its own; any
++// difference between them used to pile up until the device ran dry (a gap of
++// silence and the producers snapped forward) or the ring overflowed (sound
++// thrown away): both a pop. Now the device's playback speed follows how full
++// the ring is, within +-0.5% (inaudible), so the two stay in step; and the
++// amount kept ahead grows to cover the largest piece the device takes at once
++// (Bluetooth takes large, uneven pieces). <prefix>_AUDIO_NO_DRIFT turns it off.
++constexpr double kMaxDrift = 0.005;
++constexpr double kDriftGain = 0.05;      // speed change per target's worth of error
++constexpr double kFillSmoothing = 0.02;  // per device request
++[[nodiscard]] bool drift_follow() {
++    static const bool enabled = portablekit::env("AUDIO_NO_DRIFT") == nullptr;
++    return enabled;
++}
++
+ // The mix is kept at 32 bits, so sounds that add up past full scale are not
+ // cut off as they are added; the limiter below brings the sum back under
+ // full scale smoothly as it leaves the ring (2026-11-24: the hard clip at
+@@ -163,6 +179,45 @@
+     SDL_AudioStream *stream{};
+ #endif
+ 
++    // Drift following (see kMaxDrift): how far ahead the producers are kept
++    // (`target`, frames), from the largest device request this window and
++    // the last; the ring's fill before each request, smoothed; the speed
++    // last given to the device.
++    std::size_t target{kPrebufferFrames};
++    std::size_t largest_pull{};
++    std::size_t previous_largest_pull{};
++    std::uint64_t pull_window{};
++    double fill_average{-1.0};
++    double ratio{1.0};
++    std::uint64_t window_snaps{};  // producers snapped forward after running dry
++
++    // A device request of `frames`: grows the target at once to cover it,
++    // and lets it shrink again only after ~2 s without such a request.
++    void note_pull(std::size_t frames) {
++        largest_pull = std::max(largest_pull, frames);
++        pull_window += frames;
++        if (pull_window >= 2u * kSampleRate) {
++            previous_largest_pull = largest_pull;
++            largest_pull = 0u;
++            pull_window = 0u;
++        }
++        const std::size_t pull = std::max(largest_pull, previous_largest_pull);
++        target = std::clamp<std::size_t>(pull + kPrebufferFrames, kPrebufferFrames, kRingFrames - kPrebufferFrames);
++    }
++
++    // The device speed that keeps the ring's fill near the target, from the
++    // fill before this request; 1 while no producer is ahead (silence).
++    double follow(std::uint64_t fill) {
++        if (!drift_follow() || fill == 0u) {
++            fill_average = -1.0;
++            return 1.0;
++        }
++        const double now = static_cast<double>(fill);
++        fill_average = fill_average < 0.0 ? now : fill_average + kFillSmoothing * (now - fill_average);
++        const double error = (fill_average - static_cast<double>(target)) / static_cast<double>(target);
++        return 1.0 + std::clamp(error * kDriftGain, -kMaxDrift, kMaxDrift);
++    }
++
+     // Takes `count` frames off the front of the ring into `out` (which may be
+     // null when nobody is listening), zeroing them so the next lap starts
+     // clean. Frames past `write_end` were never written and come out silent.
+@@ -229,13 +284,15 @@
+         ++seconds;
+         if (dump.active()) dump.flush();
+         if (trace) {
+-            std::printf("[audio] %llus frames=%llu peak=%d rms=%.1f silent=%llu dropped=%llu over=%llu limited=%llu\n",
++            std::printf("[audio] %llus frames=%llu peak=%d rms=%.1f silent=%llu dropped=%llu over=%llu limited=%llu "
++                    "snaps=%llu ahead=%.0f target=%zu speed=%.4f\n",
+                         static_cast<unsigned long long>(seconds),
+                         static_cast<unsigned long long>(window_frames), window_peak, rms,
+                         static_cast<unsigned long long>(window_silent),
+                         static_cast<unsigned long long>(window_dropped),
+                         static_cast<unsigned long long>(window_over),
+-                        static_cast<unsigned long long>(window_limited));
++                        static_cast<unsigned long long>(window_limited),
++                        static_cast<unsigned long long>(window_snaps), fill_average, target, ratio);
+             std::fflush(stdout);
+         }
+         window_frames = 0u;
+@@ -243,6 +300,7 @@
+         window_dropped = 0u;
+         window_over = 0u;
+         window_limited = 0u;
++        window_snaps = 0u;
+         window_peak = 0;
+         window_energy = 0.0;
+     }
+@@ -257,9 +315,18 @@
+     const std::size_t frames = static_cast<std::size_t>(additional) / (kChannels * 2u);
+     if (frames == 0u) return;
+     std::lock_guard<std::mutex> guard(impl->lock);
++    impl->note_pull(frames);
++    const std::uint64_t fill = impl->write_end > impl->read_position ? impl->write_end - impl->read_position : 0u;
++    const double ratio = impl->follow(fill);
+     impl->scratch.resize(frames * kChannels);
+     impl->retire(frames, impl->scratch.data(), true);
+     SDL_PutAudioStreamData(stream, impl->scratch.data(), static_cast<int>(frames * kChannels * 2u));
++    // The device's speed for what follows (SDL resamples smoothly; its locks
++    // are recursive, so this is safe inside the stream's own callback).
++    if (std::abs(ratio - impl->ratio) >= 0.0001 || (ratio == 1.0 && impl->ratio != 1.0)) {
++        impl->ratio = ratio;
++        SDL_SetAudioStreamFrequencyRatio(stream, static_cast<float>(ratio));
++    }
+ }
+ #endif
+ 
+@@ -400,7 +467,12 @@
+ 
+     // A cursor behind the device belongs to a producer that stalled; restart it
+     // at the write target rather than writing frames that already played.
+-    if (cursor < impl.read_position + kPrebufferFrames / 4u) cursor = impl.read_position + kPrebufferFrames;
++    // Only once it is really behind (2026-11-30): snapping a producer that
++    // was merely close left a gap of silence, a pop, of its own.
++    if (cursor < impl.read_position) {
++        cursor = impl.read_position + impl.target;
++        ++impl.window_snaps;
++    }
+ 
+     // The ring cannot hold what a runaway producer wants to write. Retire the
+     // oldest frames unplayed to make room: the device misses them, but the

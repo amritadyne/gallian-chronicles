@@ -18,6 +18,9 @@ enum class Key {
     // Voices from another release's disc (vc2_voice.cpp): that disc image's
     // path, and "on"/"off" (launcher, Audio page).
     VoiceDisc, VoiceReplace,
+    // Experimental (2026-11-30): keep the button-prompt images painted for each
+    // device and mode, "on"/"off" (vc2_glyphs.cpp; launcher, Controls page).
+    PromptCache,
     Count
 };
 

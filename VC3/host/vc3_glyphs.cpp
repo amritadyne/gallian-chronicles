@@ -667,8 +667,12 @@ void mouse(Canvas &c, const Cell &cell, int button) {
     box(c, cx, (cy - hh + split) / 2.0f, 0.2f, (split - (cy - hh)) / 2.0f, 0.0f, kKeyEdge);
 }
 
-// PlayStation: the face buttons stay as they are; L and R become L1 and R1,
-// SELECT and START become SHARE and OPTIONS (DualShock 4 names).
+void ps_face(Canvas &c, const Cell &cell);
+
+// PlayStation: the face buttons drawn as a modern pad's (a dark disc, the
+// symbol in its colour; 2026-11-30, owner: the PSP's own white outlines looked
+// poor next to the other devices' prompts); L and R become L1 and R1, SELECT
+// and START become SHARE and OPTIONS (DualShock 4 names).
 void paint_playstation(Canvas &c, const Cell &cell) {
     const float cx = (cell.x0 + cell.x1) / 2.0f, cy = (cell.y0 + cell.y1) / 2.0f;
     const float hw = (cell.x1 - cell.x0) / 2.0f, hh = (cell.y1 - cell.y0) / 2.0f;
@@ -698,7 +702,14 @@ void paint_playstation(Canvas &c, const Cell &cell) {
         text(c, cell.button == kSelect ? "SHARE" : "OPTIONS", cx, cy, cap, hw * 2.0f, kWhite);
         break;
     }
-    default: break;  // circle, triangle, square, cross: as drawn
+    case kCircle:
+    case kCross:
+    case kSquare:
+    case kTriangle:
+        c.clear(cell.cx0, cell.cy0, cell.cx1, cell.cy1);
+        ps_face(c, cell);
+        break;
+    default: break;
     }
 }
 
