@@ -457,3 +457,80 @@ function(vc3_patch_glyph_sites generated_dir)
     vc3_patch_hook("${generated_dir}" L_08BBA590 "ctx.gpr[2] = (0u | 1u);"
         "vc3_glyph_end(ctx.gpr[10]);" "${declaration}" "glyph staging end site")
 endfunction()
+
+# Intro skip (2026-12-03; host/vc3_controls.cpp, vc3.intro_skip): the title
+# screen's state 7 (0x08B87628) plays the SEGA logo and state 9 (0x08B87860)
+# the intro; each copes with a movie that could not be made (state 7 keeps
+# "no movie" and asks for state 8 at its next step, state 9 asks for state 10,
+# the title). With intro skip on, the first visit of each takes that path:
+# the movie is never made. No inputs; the notices before them stay.
+function(vc3_patch_intro_sites generated_dir)
+    set(declaration "extern \"C\" bool vc3_intro_skip(std::uint32_t site) noexcept;  // vc3 intro site")
+    vc3_patch_hook("${generated_dir}" L_08B876A4 "ctx.gpr[18] = (0u | 0u);"
+        "if (vc3_intro_skip(1u)) { ctx.gpr[18] = 0u; goto L_08B876EC; }  // intro skip: no SEGA logo movie"
+        "${declaration}"
+        "intro skip logo site")
+    vc3_patch_hook("${generated_dir}" L_08B878A8 "ctx.gpr[18] = (0u | 0u);"
+        "if (vc3_intro_skip(2u)) { ctx.gpr[18] = 0u; goto L_08B878F0; }  // intro skip: no intro movie"
+        "${declaration}"
+        "intro skip intro site")
+    # The caution screen before them (state 6, 0x08B874BC: the layout
+    # lkif_mlx_adv_caution, which the English ReTranslation turns into two
+    # credits pages; owner 19:48): when it could not be made, the state goes
+    # on to state 7 at its next step.
+    vc3_patch_hook("${generated_dir}" L_08B87504 "ctx.gpr[18] = (0u | 0u);"
+        "if (vc3_intro_skip(3u)) { ctx.gpr[18] = 0u; goto L_08B87544; }  // intro skip: no caution screen"
+        "${declaration}"
+        "intro skip caution site")
+endfunction()
+
+# Continue (2026-12-04; host/vc3_controls.cpp, VC3_CONTINUE; as VC2's v3): the
+# game's own loads run straight from start-up, no screens on the way: system
+# data (save manager mode 2), then the newest save (mode 3), then the title's
+# own hand-over into the game. Each site fires once.
+function(vc3_patch_continue_sites generated_dir)
+    set(declaration "extern \"C\" bool vc3_continue_direct(std::uint32_t site) noexcept;  // vc3 continue site")
+    # 1. Title Part state 5, step 0 (0x08B8721C): no start-up notices (push of
+    #    state 4); on to step 1 (0x08B87228).
+    vc3_patch_hook("${generated_dir}" L_08B8721C "ctx.gpr[4] = (ctx.gpr[16] + static_cast<std::uint32_t>(64));"
+        "if (vc3_continue_direct(1u)) goto L_08B87228;  // Continue: no notices"
+        "${declaration}" "Continue notices site")
+    # 2. Mode 2 (0x08B19E84), after the system data was read and marked
+    #    (+0x3D8 = 1 at 0x08B1A438): no notice (message 0x16); on to its
+    #    finish (step 0x3E7 at 0x08B1A03C: result OK, close).
+    vc3_patch_hook("${generated_dir}" L_08B1A43C "ctx.gpr[4] = (ctx.gpr[18] | 0u);"
+        "if (vc3_continue_direct(2u)) { ctx.gpr[4] = aot_mem.aot_load32(ctx.gpr[16] + 160u); goto L_08B1A03C; }  // Continue: no notice"
+        "${declaration}" "Continue system data site")
+    # 3. Title Part state 5, its end (0x08B87444, normally on to state 6, the
+    #    caution screen, or 7): on to state 11 (the load) instead, the way the
+    #    title menu's LOAD goes there (+0xD4 = 11, then state 3 at 0x08B87480).
+    vc3_patch_hook("${generated_dir}" L_08B87444 "ctx.gpr[31] = (0x08B8744Cu);"
+        "if (vc3_continue_direct(3u)) { aot_mem.aot_store32(ctx.gpr[16] + 212u, 11u); goto L_08B87480; }  // Continue: to the load"
+        "${declaration}" "Continue to the load site")
+    # 4. Mode 3 (0x08B1AFA8), step 31 after the save headers were read and the
+    #    message closed (0x08B1B6D8, where the list would be made): the newest
+    #    save's slot goes to +0x3A0 and straight to step 32's push of state 15
+    #    (0x08B1B7EC), which then moves on to step 33. No list, no message.
+    vc3_patch_hook("${generated_dir}" L_08B1B6D8 "ctx.gpr[4] = (ctx.gpr[16] | 0u);"
+        "if (const std::uint32_t slot = vc3_continue_newest()) { aot_mem.aot_store32(ctx.gpr[16] + 928u, slot); { const std::uint32_t step = aot_mem.aot_load32(ctx.gpr[16] + 160u) + 8u; aot_mem.aot_store32(step, aot_mem.aot_load32(step) + 1u); } goto L_08B1B7EC; }  // Continue: the newest save"
+        "extern \"C\" std::uint32_t vc3_continue_newest() noexcept;  // vc3 continue site" "Continue slot site")
+    # 5. Mode 3, step 33 after the load checked out (0x08B1B864, where the
+    #    "loaded" message would show): on to step 35 (result OK, close),
+    #    without the message (step 34) or its notices (state 21).
+    vc3_patch_hook("${generated_dir}" L_08B1B864 "ctx.gpr[17] = (ctx.gpr[16] + static_cast<std::uint32_t>(212));"
+        "if (vc3_continue_direct(5u)) { const std::uint32_t step = aot_mem.aot_load32(ctx.gpr[16] + 160u) + 8u; aot_mem.aot_store32(step, aot_mem.aot_load32(step) + 1u); goto L_08B1B914; }  // Continue: loaded"
+        "${declaration}" "Continue loaded site")
+    # The start-up DLC check (DlcManager, state 1 at 0x08A72C90; Title Part
+    # state 4) runs (site 1 no longer skips it: owner 2026-12-04, DLC wasn't
+    # loaded); only its two notices are passed by:
+    # 6. step 1 (0x08A72DA4, before message 0x33 would be shown): on to
+    #    step 3 (0x08A72DC4), the DLC load, as when that notice is not due.
+    vc3_patch_hook("${generated_dir}" L_08A72DA4 "ctx.gpr[31] = (0x08A72DACu);"
+        "if (vc3_continue_direct(6u)) goto L_08A72DC4;  // Continue: no DLC notice before"
+        "${declaration}" "Continue DLC notice site")
+    # 7. step 100 (0x08A730BC, before message 0x36 after the load): on to
+    #    the end (0x08A730DC: step 0x66, return), as when it is not due.
+    vc3_patch_hook("${generated_dir}" L_08A730BC "ctx.gpr[31] = (0x08A730C4u);"
+        "if (vc3_continue_direct(7u)) goto L_08A730DC;  // Continue: no DLC notice after"
+        "${declaration}" "Continue DLC done site")
+endfunction()

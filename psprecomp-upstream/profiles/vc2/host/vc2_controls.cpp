@@ -75,13 +75,8 @@
 // pressed until released. These are added after the gamepad's Action Mode
 // remap, so they are never remapped again.
 //
-// Continue (launcher: Continue, VC2_CONTINUE=1): from boot straight into the
-// last save, by pressing what the owner presses (log of 2026-11-08 19:53):
-// START and Cross in turn through the logos, the title and the main menu
-// until the game opens its load list (its second sceUtilitySavedata FILES
-// request: the first is at boot), then Cross on the slot (the game puts the
-// cursor on the last one used) and Cross on the confirmation. Any button the
-// player presses stops it, and it gives up after two minutes.
+// Continue (VC2_CONTINUE=1): see "Continue" below. No inputs are pressed (the
+// old button macro of 2026-11-08 is gone, owner 2026-12-03).
 #include "vc2_controls.hpp"
 #include "vc2_camera.hpp"
 #include "vc2_region.hpp"
@@ -90,6 +85,8 @@
 
 #include "profile.hpp"
 #include "kernel/kernel.hpp"
+#include "install/user_data.hpp"
+#include "system.hpp"
 #include "input/bindings.hpp"
 #include "settings/settings.hpp"
 
@@ -105,6 +102,9 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <filesystem>
+#include <functional>
+#include <cstdio>
 #include <string>
 
 namespace portablekit::vc2 {
@@ -121,7 +121,6 @@ constexpr std::uint32_t kSquare = 0x8000u;
 
 constexpr std::uint32_t kPeekPositiveNid = 0x3A622550u;
 constexpr std::uint32_t kSavedataInitStartNid = 0x50C4CD57u;
-constexpr std::uint32_t kSavedataModeFiles = 12u;
 constexpr std::uint32_t kReadPositiveNid = 0x1F803938u;
 
 // One input that can mean something else in Action Mode.
@@ -320,18 +319,23 @@ std::uint32_t kbm_buttons_now(Context context) {
 }
 
 // --- Continue -------------------------------------------------------------------
+// From start-up straight into the newest save (owner 2026-12-03, like the
+// instant resume of Durante's Trails ports), with the game's own loads and no
+// screens on the way (v3; v2 walked the title and load list and was rejected,
+// 20:22). cmake/vc2_step_sites.cmake has the five sites:
+//   1. no start-up notices (Title Part state 5 does not push state 4);
+//   2. the save manager's system-data load (mode 2) runs, without its notice
+//      (message 0x16), to its normal finish; the title then applies the
+//      system data's sound volumes as usual;
+//   3. the title goes on to its load state (11) instead of the logos;
+//   4. the load (mode 3), once the save headers are read: the newest save's
+//      slot (DATAn written last) goes to +0x3A0 and straight to state 15,
+//      no list;
+//   5. after the load checks out, no "loaded" message or notices (state 21):
+//      result OK, close. The title's state 11 then hands over to the game.
+// Japanese (2026-12-04): its start-up runs the system data first and the DLC
+// check after (its own sites 2 and 3 in vc2_step_sites.cmake); no site 1 or 6.
 using Clock = std::chrono::steady_clock;
-
-struct Continue {
-    enum class Phase { Off, ToList, OnList, Done } phase = Phase::Off;
-    Clock::time_point start{}, list_at{};
-    std::uint32_t files_requests = 0u, list_presses = 0u;
-};
-
-Continue &continuing() {
-    static Continue c;
-    return c;
-}
 
 bool continue_wanted() {
     static const bool on = [] {
@@ -341,55 +345,52 @@ bool continue_wanted() {
     return on;
 }
 
-void stop_continue(const char *why) {
-    Continue &c = continuing();
-    if (c.phase == Continue::Phase::Done || c.phase == Continue::Phase::Off) return;
-    c.phase = Continue::Phase::Done;
-    std::cerr << "[vc2-continue] " << why << "\n";
+struct Continue {
+    bool used[8] = {};  // sites 1..7, each once
+    bool slot_given = false, no_save = false;
+    std::string game;  // the game code the saves are filed under (from its savedata requests)
+};
+
+Continue &continuing() {
+    static Continue c;
+    return c;
 }
 
-// The buttons the macro holds on this read (0: none). `player` is what the
-// player is pressing.
-std::uint32_t continue_buttons(std::uint32_t player) {
-    Continue &c = continuing();
-    if (c.phase == Continue::Phase::Off || c.phase == Continue::Phase::Done) return 0u;
-    const auto now = Clock::now();
-    if (c.start == Clock::time_point{}) c.start = now;
-    if (player != 0u) {
-        stop_continue("stopped: the player pressed a button");
-        return 0u;
+// The newest save: DATA1.. in the game's save folders (ms0/PSP/SAVEDATA/<game
+// code>...), the one written last. 0 when none is found.
+std::uint32_t newest_save(const std::string &game) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = portablekit::memory_stick_directory(portablekit::install::user_data_directory()) / "PSP" / "SAVEDATA";
+    std::uint32_t best = 0u;
+    fs::file_time_type best_time{};
+    for (const auto &folder : fs::directory_iterator(root, ec)) {
+        const std::string name = folder.path().filename().string();
+        if (!folder.is_directory(ec) || (!game.empty() && name.rfind(game, 0) != 0)) continue;
+        for (std::uint32_t n = 1u; n <= 9u; ++n) {
+            const fs::path file = folder.path() / ("DATA" + std::to_string(n));
+            if (!fs::is_regular_file(file, ec)) continue;
+            const auto time = fs::last_write_time(file, ec);
+            if (ec) continue;
+            if (best == 0u || time > best_time) {
+                best = n;
+                best_time = time;
+            }
+        }
     }
-    const double seconds = std::chrono::duration<double>(now - c.start).count();
-    if (seconds > 120.0) {
-        stop_continue("gave up after two minutes without reaching the save");
-        return 0u;
-    }
-    if (c.phase == Continue::Phase::ToList) {
-        // A press of 0.12 s every 0.3 s, START and Cross in turn.
-        const auto tick = static_cast<std::uint64_t>(seconds / 0.3);
-        const double into = seconds - static_cast<double>(tick) * 0.3;
-        if (into >= 0.12) return 0u;
-        return tick % 2u == 0u ? kStart : kCross;
-    }
-    // On the load list: Cross 1.2 s after it opened (the slot), again 1.2 s
-    // later (the confirmation), then done.
-    const double since = std::chrono::duration<double>(now - c.list_at).count();
-    const double press_at = 1.2 * (c.list_presses + 1u);
-    if (since >= press_at && since < press_at + 0.12) return kCross;
-    if (since >= press_at + 0.12) {
-        if (++c.list_presses >= 2u) stop_continue("done: loaded the slot the load list opened on");
-    }
-    return 0u;
+    std::cerr << "[vc2-continue] saves in " << root.string() << " (game " << (game.empty() ? "?" : game)
+              << "): newest " << (best ? "DATA" + std::to_string(best) : std::string("none")) << "\n";
+    return best;
 }
 
 void note_savedata_request(Runtime &rt, std::uint32_t params) {
     Continue &c = continuing();
-    if (c.phase != Continue::Phase::ToList || params == 0u) return;
-    if (rt.memory().load32(params + 0x30u) != kSavedataModeFiles) return;
-    if (++c.files_requests < 2u) return;
-    c.phase = Continue::Phase::OnList;
-    c.list_at = Clock::now();
-    std::cerr << "[vc2-continue] the load list is open; choosing the last slot used\n";
+    if (!c.game.empty() || params < 0x08000000u || params >= 0x0A000000u) return;
+    for (std::uint32_t i = 0; i < 13u; ++i) {
+        const auto ch = static_cast<char>(rt.memory().load8(params + 0x3Cu + i));
+        if (ch == '\0') break;
+        c.game += ch;
+    }
 }
 
 ControlsState &state() {
@@ -497,8 +498,7 @@ void remap_inner(Runtime &rt, std::uint32_t buffer, std::uint32_t count) {
     const bool action = modern && action_mode();
     // The newest sample decides what is held; every sample read gets the same.
     const std::uint32_t newest = memory.load32(buffer + (count - 1u) * 16u + 4u);
-    const std::uint32_t macro = continue_buttons(newest);
-    std::uint32_t added = macro;
+    std::uint32_t added = 0u;
     std::uint32_t replaced = 0u;
     if (modern) {
         added |= update(s.r, (newest & kR) != 0u, action);
@@ -650,6 +650,135 @@ void remap(Runtime &rt, std::uint32_t buffer, std::uint32_t count) {
     }
 }
 
+// --- Boot trace (owner 2026-12-03: intro skip and a direct Continue) -------
+// VC2_TRACE_BOOT=1 logs, with seconds since start: every file opened, each
+// movie (stream registered, first frame decoded, last frame), each savedata
+// request (mode, save and file name) and the game functions on the stack at
+// that request (return addresses after a jal), to find the intro sequence
+// and the game's own load path.
+double boot_seconds() {
+    static const Clock::time_point start = Clock::now();
+    return std::chrono::duration<double>(Clock::now() - start).count();
+}
+
+bool boot_trace_on() {
+    static const bool on = env("TRACE_BOOT") != nullptr;
+    return on;
+}
+
+std::string guest_text(Runtime &rt, std::uint32_t address, std::size_t most) {
+    std::string text;
+    if (address < 0x08000000u || address >= 0x0A000000u) return text;
+    for (std::size_t i = 0; i < most; ++i) {
+        const auto c = static_cast<char>(rt.memory().load8(address + static_cast<std::uint32_t>(i)));
+        if (c == '\0') break;
+        text += (c >= 32 && c < 127) ? c : '?';
+    }
+    return text;
+}
+
+// Return addresses on the guest stack: words that point just after a jal.
+std::string guest_backtrace(Runtime &rt, const AllegrexContext &ctx) {
+    std::string out;
+    char buffer[16];
+    std::snprintf(buffer, sizeof buffer, "%08X", ctx.gpr[31]);
+    out += buffer;
+    const std::uint32_t sp = ctx.gpr[29];
+    int found = 0;
+    for (std::uint32_t at = sp; at < sp + 0x1000u && found < 16; at += 4u) {
+        if (at < 0x08000000u || at >= 0x0A000000u) break;
+        const std::uint32_t word = rt.memory().load32(at);
+        if (word < 0x08804008u || word >= 0x08D00000u || (word & 3u) != 0u) continue;
+        const std::uint32_t call = rt.memory().load32(word - 8u);
+        if ((call >> 26u) != 3u) continue;  // not a jal
+        std::snprintf(buffer, sizeof buffer, " %08X", word - 8u);
+        out += buffer;
+        ++found;
+    }
+    return out;
+}
+
+void wrap_traced(HleRegistrar &hle, const char *library, std::uint32_t nid,
+                 std::function<void(Runtime &, AllegrexContext &, const HleFunction &)> around) {
+    HleFunction inner = hle.bound_function(library, nid);
+    if (!inner) {
+        std::cerr << "[vc2-boot] " << library << " " << std::hex << nid << std::dec << " is not bound; not traced\n";
+        return;
+    }
+    hle.bind(library, nid, [inner = std::move(inner), around = std::move(around)](Runtime &rt, AllegrexContext &ctx) {
+        around(rt, ctx, inner);
+    });
+}
+
+// --- Intro skip (VC2_INTRO_SKIP=1; owner 2026-12-03) --------------------------
+// No inputs, and the notices stay. The title screen's state machine plays
+// the SEGA logo (state 7) and the opening (state 9) and already copes with a
+// movie that could not be made; cmake/vc2_step_sites.cmake sends the first
+// visit of each down that path when vc2_intro_skip says so. Earlier tests
+// that ended the movie stream failed (19:31: the player waits for its reader;
+// 19:34: the reader is paced, black screen).
+// Launcher: Misc > Skip intro (vc2.intro_skip); VC2_INTRO_SKIP=1 or on wins.
+bool intro_skip_on() {
+    static const bool on = [] {
+        const std::string &value = options::get(options::Key::IntroSkip);
+        return value == "on" || value == "1";
+    }();
+    return on;
+}
+
+bool intro_skip_site(std::uint32_t site) {
+    static bool used[4] = {false, false, false, false};
+    if (!intro_skip_on() || site < 1u || site > 3u || used[site]) return false;
+    used[site] = true;
+    std::fprintf(stderr, "[vc2-intro] %8.3f %s skipped\n", boot_seconds(), site == 1u ? "SEGA logo" : site == 2u ? "opening movie" : "caution screen");
+    return true;
+}
+
+void register_boot_trace(HleRegistrar &hle) {
+    if (!boot_trace_on()) return;
+    boot_seconds();
+    std::cerr << "[vc2-boot] boot trace on\n";
+    wrap_traced(hle, "IoFileMgrForUser", 0x109F50BCu, [](Runtime &rt, AllegrexContext &ctx, const HleFunction &inner) {
+        const std::string path = guest_text(rt, arg(ctx, 0u), 160u);
+        inner(rt, ctx);
+        std::fprintf(stderr, "[vc2-boot] %8.3f open %s -> %d\n", boot_seconds(), path.c_str(), static_cast<int>(ctx.gpr[2]));
+    });
+    wrap_traced(hle, "sceMpeg", 0x42560F23u, [](Runtime &rt, AllegrexContext &ctx, const HleFunction &inner) {
+        inner(rt, ctx);
+        std::fprintf(stderr, "[vc2-boot] %8.3f movie: stream registered (type %u)\n", boot_seconds(), arg(ctx, 1u));
+    });
+    struct Movie { bool playing = false; double last = 0.0; unsigned frames = 0u; };
+    static Movie movie;
+    wrap_traced(hle, "sceMpeg", 0x0E3C2E9Du, [](Runtime &rt, AllegrexContext &ctx, const HleFunction &inner) {
+        inner(rt, ctx);
+        const double now = boot_seconds();
+        if (!movie.playing) {
+            movie.playing = true;
+            movie.frames = 0u;
+            std::fprintf(stderr, "[vc2-boot] %8.3f movie: first frame (%s)\n", now, guest_backtrace(rt, ctx).c_str());
+        }
+        ++movie.frames;
+        movie.last = now;
+    });
+    wrap_traced(hle, "sceMpeg", 0x606A4649u, [](Runtime &rt, AllegrexContext &ctx, const HleFunction &inner) {
+        if (movie.playing)
+            std::fprintf(stderr, "[vc2-boot] %8.3f movie: ended after %u frames (last frame %.3f)\n", boot_seconds(),
+                         movie.frames, movie.last);
+        movie.playing = false;
+        inner(rt, ctx);
+    });
+    wrap_traced(hle, "sceUtility", kSavedataInitStartNid, [](Runtime &rt, AllegrexContext &ctx, const HleFunction &inner) {
+        const std::uint32_t params = arg(ctx, 0u);
+        if (params >= 0x08000000u && params < 0x0A000000u) {
+            std::fprintf(stderr, "[vc2-boot] %8.3f savedata mode %u game '%s' save '%s' file '%s' size %u (%s)\n",
+                         boot_seconds(), rt.memory().load32(params + 0x30u), guest_text(rt, params + 0x3Cu, 13u).c_str(),
+                         guest_text(rt, params + 0x4Cu, 20u).c_str(), guest_text(rt, params + 0x64u, 13u).c_str(),
+                         rt.memory().load32(params + 0x78u), guest_backtrace(rt, ctx).c_str());
+        }
+        inner(rt, ctx);
+    });
+}
+
 }  // namespace
 
 int controls_context() { return last_context().load(std::memory_order_relaxed); }
@@ -684,27 +813,24 @@ ControlsPreset controls_preset() {
 }
 
 void register_controls(HleRegistrar &hle) {
+    register_boot_trace(hle);
     const bool modern = controls_preset() == ControlsPreset::Modern;
     std::cerr << "[vc2-controls] " << (modern ? "Modern (VC4)" : "Classic (PSP)") << " controls"
               << (modern ? ": right stick / mouse camera, RB aims, R3 resets the camera"
                          : ": the game's own")
               << "\n";
     if (continue_wanted()) {
-        continuing().phase = Continue::Phase::ToList;
-        std::cerr << "[vc2-continue] continuing from the last save: START and Cross until the load list\n";
+        std::cerr << "[vc2-continue] continuing from the newest save (the game's own load, no inputs)\n";
         if (HleFunction inner = hle.bound_function("sceUtility", kSavedataInitStartNid)) {
             hle.bind("sceUtility", kSavedataInitStartNid,
                      [inner = std::move(inner)](Runtime &rt, AllegrexContext &ctx) mutable {
                          note_savedata_request(rt, arg(ctx, 0u));
                          inner(rt, ctx);
                      });
-        } else {
-            std::cerr << "[vc2-continue] sceUtilitySavedataInitStart is not bound; continue off\n";
-            continuing().phase = Continue::Phase::Off;
         }
     }
     if (modern) clear_portablekit_button_bindings();
-    if (!modern && !continue_wanted() && stick_dead_zone() < 0.0f) return;  // nothing to change
+    if (!modern && stick_dead_zone() < 0.0f) return;  // nothing to change
     for (const std::uint32_t nid : {kPeekPositiveNid, kReadPositiveNid}) {
         HleFunction inner = hle.bound_function("sceCtrl", nid);
         if (!inner) continue;
@@ -719,4 +845,89 @@ void register_controls(HleRegistrar &hle) {
     }
 }
 
+// Black screen while Continue loads (owner 20:42: keep the "Now Loading"
+// corner so it does not look stuck): from start-up until the save is loaded
+// (site 5), or no save was found, or 30 s have passed (a safety net).
+bool continue_screen_hidden() {
+    if (!continue_wanted()) return false;
+    const Continue &c = continuing();
+    if (c.used[5] || c.no_save) return false;
+    if (boot_seconds() > 30.0) {
+        static bool told = false;
+        if (!told) {
+            told = true;
+            std::fprintf(stderr, "[vc2-continue] still loading after 30 s: the screen is shown again\n");
+        }
+        return false;
+    }
+    return true;
+}
+
 }  // namespace portablekit::vc2
+
+extern "C" bool vc2_intro_skip(std::uint32_t site) noexcept { return portablekit::vc2::intro_skip_site(site); }
+
+// Boot trace: each state change of the game's state machines (0x0881D0A0,
+// cmake/vc2_step_sites.cmake), and the game's scene request (global
+// 0x08D35B50 -> +4: +0xF4 / +0xF8) when it changes (Continue, 2026-12-03).
+extern "C" void vc2_state_request(std::uint32_t machine, std::uint32_t state, std::uint32_t caller) noexcept {
+    using namespace portablekit::vc2;
+    if (!boot_trace_on()) return;
+    static unsigned lines = 0u;
+    if (lines >= 3000u) return;
+    ++lines;
+    auto &memory = portablekit::kernel().runtime().memory();
+    std::uint32_t scene = 0u, next = 0u, sub = 0u;
+    if (const std::uint32_t global = at(0x08D35B50u)) {
+        const std::uint32_t object = memory.load32(global);
+        if (object >= 0x08000000u && object < 0x0A000000u) {
+            const std::uint32_t game = memory.load32(object + 4u);
+            if (game >= 0x08000000u && game < 0x0A000000u) {
+                next = memory.load32(game + 0xF4u);
+                sub = memory.load32(game + 0xF8u);
+                scene = game;
+            }
+        }
+    }
+    // 0x0881D0A0 is "->", its sibling 0x0881D0F8 (top bit set) "=>".
+    std::fprintf(stderr, "[vc2-boot] %8.3f state: machine %08X %s %u (from %08X; scene request %u/%u at %08X)\n",
+                 boot_seconds(), machine, (state & 0x80000000u) ? "=>" : "->", state & 0x7FFFFFFFu, caller - 8u, next,
+                 sub, scene);
+}
+
+// Continue's sites (cmake/vc2_step_sites.cmake), each once per run.
+extern "C" bool vc2_continue_direct(std::uint32_t site) noexcept {
+    using namespace portablekit::vc2;
+    Continue &c = continuing();
+    if (!continue_wanted() || site < 1u || site > 7u || c.used[site]) return false;
+    if (site == 5u && !c.slot_given) return false;  // only after Continue's own load
+    c.used[site] = true;
+    // Site 1 (the push of the start-up DLC check, DlcManager) is no longer
+    // skipped (2026-12-04: as in VC3, skipping it left the DLC unloaded): the
+    // DLC check runs, only its two notices are passed by (sites 6 and 7).
+    if (site == 1u) {
+        std::fprintf(stderr, "[vc2-continue] %8.3f start-up DLC check runs (its notices skipped)\n", boot_seconds());
+        return false;
+    }
+    static const char *const what[] = {"", "", "system data loaded (its notice skipped)",
+                                       "on to the load (no logos, no title)", "",
+                                       "save loaded (no message): on to the game",
+                                       "DLC notice before the check skipped", "DLC checked (its notice after skipped)"};
+    std::fprintf(stderr, "[vc2-continue] %8.3f %s\n", boot_seconds(), what[site]);
+    return true;
+}
+
+extern "C" std::uint32_t vc2_continue_newest() noexcept {
+    using namespace portablekit::vc2;
+    Continue &c = continuing();
+    if (!continue_wanted() || c.slot_given || !c.used[3]) return 0u;
+    c.slot_given = true;
+    const std::uint32_t slot = newest_save(c.game);
+    if (slot == 0u) {
+        c.no_save = true;
+        std::fprintf(stderr, "[vc2-continue] %8.3f no save found: the load list is shown\n", boot_seconds());
+        return 0u;
+    }
+    std::fprintf(stderr, "[vc2-continue] %8.3f loading DATA%u (no list)\n", boot_seconds(), slot);
+    return slot;
+}

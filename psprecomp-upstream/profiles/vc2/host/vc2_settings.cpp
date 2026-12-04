@@ -48,6 +48,8 @@ constexpr std::array<Field, kCount> kFields{{
     {"vc2.voice_replace", "VOICE_REPLACE", "off"},
     // Experimental: the button-prompt image cache (vc2_glyphs.cpp).
     {"vc2.prompt_cache", "PROMPT_CACHE", "off"},
+    // Intro skip: no SEGA logo or opening movie at start-up (vc2_controls.cpp).
+    {"vc2.intro_skip", "INTRO_SKIP", "off"},
 }};
 
 struct State {
@@ -98,7 +100,8 @@ bool valid(Key key, std::string_view value) {
     case Key::OnlineRouter:
     case Key::OnlineStun:
     case Key::VoiceReplace:
-    case Key::PromptCache: return value == "on" || value == "off";
+    case Key::PromptCache:
+    case Key::IntroSkip: return value == "on" || value == "off";
     case Key::VoiceDisc:
         return value.size() <= 1024u &&
                std::find_if(value.begin(), value.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20u; }) ==

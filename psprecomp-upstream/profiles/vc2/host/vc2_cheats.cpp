@@ -15,6 +15,16 @@
 // their HP too. Written at every vblank (60 a second), so a unit can't run
 // dry between two writes at any frame rate. Europe only (the US table is
 // elsewhere).
+//
+// Damage trace (2026-12-04, investigating the difficulty for a hard mode;
+// VC2_DAMAGE_TRACE=1, Europe only, `Play VC2 (damage trace).cmd`): the game
+// still holds its developers' damage log ("----- CalcDamage Start -----",
+// every coefficient, "Handicap : %d", "Damage : %d"), printed through its
+// own printf (0x08BBB4E0) when the calculation's gate (0x089B0A74) says so
+// and the print level (word 0x088165FC) is 3 or more. With the trace on, the
+// gate says yes, the level is set to 3, and each line the printf formats
+// (0x08BBB548) is copied to the log while a damage calculation is printed;
+// the handicap step (0x089B2A9C) also logs its two factors.
 
 #include "vc2_cheats.hpp"
 #include "vc2_region.hpp"
@@ -27,6 +37,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <string>
 
 namespace portablekit::vc2 {
 namespace {
@@ -85,6 +96,31 @@ void on_vblank() {
     }
 }
 
+bool damage_trace_on() {
+    static const bool on_ = [] {
+        const bool wanted = on("DAMAGE_TRACE");
+        if (wanted && region() != Region::Europe) {
+            std::cerr << "[vc2-damage] VC2_DAMAGE_TRACE: Europe only; off\n";
+            return false;
+        }
+        if (wanted) std::cerr << "[vc2-damage] damage trace on (the game's own damage log)\n";
+        return wanted;
+    }();
+    return on_;
+}
+
+struct DamageTrace {
+    bool in_calc = false;
+    std::uint64_t lines = 0u;
+};
+
+DamageTrace &damage_trace() {
+    static DamageTrace t;
+    return t;
+}
+
+constexpr std::uint64_t kDamageLines = 20000u;
+
 }  // namespace
 
 void install_cheats(Runtime &) {
@@ -102,3 +138,42 @@ void install_cheats(Runtime &) {
 }
 
 }  // namespace portablekit::vc2
+
+// The damage trace's sites (cmake/vc2_step_sites.cmake, Europe only).
+extern "C" bool vc2_damage_trace_gate() noexcept {
+    using namespace portablekit::vc2;
+    if (!damage_trace_on()) return false;
+    auto &memory = portablekit::kernel().runtime().memory();
+    if (memory.load32(0x088165FCu) < 3u) memory.store32(0x088165FCu, 3u);
+    return true;
+}
+
+extern "C" void vc2_debug_text(std::uint32_t text) noexcept {
+    using namespace portablekit::vc2;
+    if (!damage_trace_on() || text == 0u) return;
+    DamageTrace &t = damage_trace();
+    if (t.lines >= kDamageLines) return;
+    auto &memory = portablekit::kernel().runtime().memory();
+    std::string line;
+    for (std::uint32_t i = 0u; i < 511u; ++i) {
+        const char c = static_cast<char>(memory.load8(text + i));
+        if (c == '\0') break;
+        line.push_back(c == '\n' ? ' ' : c);
+    }
+    if (line.find("CalcDamage Start") != std::string::npos) t.in_calc = true;
+    const bool damage_line = t.in_calc || line.find("Damage") != std::string::npos ||
+                             line.find("Handicap") != std::string::npos || line.find("Coeff") != std::string::npos;
+    if (line.find("CalcDamage End") != std::string::npos) t.in_calc = false;
+    if (!damage_line) return;
+    ++t.lines;
+    std::cerr << "[vc2-damage] " << line << "\n";
+}
+
+extern "C" void vc2_damage_handicap(std::uint32_t record, std::uint32_t handicap) noexcept {
+    using namespace portablekit::vc2;
+    if (!damage_trace_on()) return;
+    auto &memory = portablekit::kernel().runtime().memory();
+    const int rate = static_cast<std::int8_t>(memory.load8(record + 0x3Du));
+    std::cerr << "[vc2-damage] handicap step: rate " << rate << " (record 0x" << std::hex << record << std::dec
+              << " +0x3D) x target's handicap " << static_cast<int>(static_cast<std::int8_t>(handicap & 0xFFu)) << "\n";
+}

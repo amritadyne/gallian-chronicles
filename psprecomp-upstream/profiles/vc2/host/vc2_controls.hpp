@@ -38,4 +38,8 @@ struct KbmPrompt {
 // open over it while they show.
 [[nodiscard]] bool kbm_prompt_in(std::uint32_t psp_button, int context, KbmPrompt &out);
 
+// Continue (VC2_CONTINUE): true from start-up until the save is loaded, while
+// the screen stays black except the "Now Loading" corner (vc2_native_gu.cpp).
+[[nodiscard]] bool continue_screen_hidden();
+
 }  // namespace portablekit::vc2

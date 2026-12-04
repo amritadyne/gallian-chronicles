@@ -121,3 +121,18 @@ extern "C" bool vc2_manager_hold() noexcept {
 extern "C" void vc2_manager_done() noexcept {
     if (const Vc2CorpusHooks *h = hooks()) h->manager_done();
 }
+extern "C" bool vc2_intro_skip(std::uint32_t site) noexcept {
+    const Vc2CorpusHooks *h = hooks();
+    return h != nullptr && h->intro_skip(site);
+}
+extern "C" void vc2_state_request(std::uint32_t machine, std::uint32_t state, std::uint32_t caller) noexcept {
+    if (const Vc2CorpusHooks *h = hooks()) h->state_request(machine, state, caller);
+}
+extern "C" bool vc2_continue_direct(std::uint32_t site) noexcept {
+    const Vc2CorpusHooks *h = hooks();
+    return h != nullptr && h->continue_direct(site);
+}
+extern "C" std::uint32_t vc2_continue_newest() noexcept {
+    const Vc2CorpusHooks *h = hooks();
+    return h != nullptr ? h->continue_newest() : 0u;
+}

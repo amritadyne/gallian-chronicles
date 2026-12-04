@@ -42,6 +42,8 @@ constexpr std::array<Field, kCount> kFields{{
     {"vc3.online_friend1", "ONLINE_FRIEND1", ""},
     {"vc3.online_friend2", "ONLINE_FRIEND2", ""},
     {"vc3.online_friend3", "ONLINE_FRIEND3", ""},
+    // Intro skip: no SEGA logo or intro movie at start-up (vc3_controls.cpp).
+    {"vc3.intro_skip", "INTRO_SKIP", "off"},
 }};
 
 struct State {
@@ -90,7 +92,8 @@ bool valid(Key key, std::string_view value) {
         return !value.empty() && value.find_first_not_of("0123456789") == std::string_view::npos &&
                number_in(value, 1024, 65000);
     case Key::OnlineRouter:
-    case Key::OnlineStun: return value == "on" || value == "off";
+    case Key::OnlineStun:
+    case Key::IntroSkip: return value == "on" || value == "off";
     default: return false;
     }
 }

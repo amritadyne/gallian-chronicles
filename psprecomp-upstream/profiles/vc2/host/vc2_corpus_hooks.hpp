@@ -44,9 +44,13 @@ struct Vc2CorpusHooks {
     std::uint32_t (*pause_steps)(std::uint32_t object, std::uint32_t whole) noexcept;
     bool (*manager_hold)() noexcept;
     void (*manager_done)() noexcept;
+    bool (*intro_skip)(std::uint32_t site) noexcept;
+    void (*state_request)(std::uint32_t machine, std::uint32_t state, std::uint32_t caller) noexcept;
+    bool (*continue_direct)(std::uint32_t site) noexcept;
+    std::uint32_t (*continue_newest)() noexcept;
 };
 
-inline constexpr std::uint32_t kVc2CorpusHooksVersion = 7u;
+inline constexpr std::uint32_t kVc2CorpusHooksVersion = 12u;
 
 // The corpus library's entry point that takes the table (returns the
 // library's own version, so a mismatch is reported).

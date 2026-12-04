@@ -22,6 +22,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/generated_registry.cpp")
     vc3_patch_title_sites("${CMAKE_CURRENT_SOURCE_DIR}/generated")
     vc3_patch_options_rows("${CMAKE_CURRENT_SOURCE_DIR}/generated")
     vc3_patch_glyph_sites("${CMAKE_CURRENT_SOURCE_DIR}/generated")
+    vc3_patch_intro_sites("${CMAKE_CURRENT_SOURCE_DIR}/generated")
+    vc3_patch_continue_sites("${CMAKE_CURRENT_SOURCE_DIR}/generated")
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/vc3_sites.cmake")

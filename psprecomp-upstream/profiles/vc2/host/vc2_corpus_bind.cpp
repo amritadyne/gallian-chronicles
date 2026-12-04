@@ -46,6 +46,10 @@ std::uint32_t vc2_attack_ready(std::uint32_t state, std::uint32_t ready) noexcep
 std::uint32_t vc2_pause_steps(std::uint32_t object, std::uint32_t whole) noexcept;
 bool vc2_manager_hold() noexcept;
 void vc2_manager_done() noexcept;
+bool vc2_intro_skip(std::uint32_t site) noexcept;
+void vc2_state_request(std::uint32_t machine, std::uint32_t state, std::uint32_t caller) noexcept;
+bool vc2_continue_direct(std::uint32_t site) noexcept;
+std::uint32_t vc2_continue_newest() noexcept;
 }
 
 namespace portablekit::vc2 {
@@ -78,6 +82,10 @@ constexpr Vc2CorpusHooks kHooks{
     &vc2_pause_steps,
     &vc2_manager_hold,
     &vc2_manager_done,
+    &vc2_intro_skip,
+    &vc2_state_request,
+    &vc2_continue_direct,
+    &vc2_continue_newest,
 };
 
 // The library main.cpp loads for this edition (the same instance: a library

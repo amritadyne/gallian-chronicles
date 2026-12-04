@@ -348,6 +348,25 @@ function(vc2_patch_hook generated_dir unit label first_line call declaration wha
     endif()
 endfunction()
 
+# Takes out a hook line vc2_patch_hook put in (`call` right after `label`),
+# when a hook is retired; nothing when it is not there.
+function(vc2_unpatch_hook generated_dir label call what)
+    string(SUBSTRING "${label}" 2 -1 eu)
+    vc2_edition_unit("${generated_dir}" "${eu}" file)
+    vc2_edition_text("${label}" label)
+    if(NOT EXISTS "${file}")
+        return()
+    endif()
+    file(READ "${file}" text)
+    string(REPLACE "\r\n" "\n" text "${text}")
+    set(original "${text}")
+    string(REPLACE "${label}:\n    ${call}\n" "${label}:\n" text "${text}")
+    if(NOT text STREQUAL original)
+        file(WRITE "${file}" "${text}")
+        message(STATUS "VC2 ${what} ${label}: taken out")
+    endif()
+endfunction()
+
 # Interception fire (see 088FDAB0 above): the move state makes its rate at
 # 0x088FD7DC (per frame) and multiplies it by the step at 0x088FD80C only in a
 # versus mode. Each site tells vc2_frame_scale which it was (value 0, result
@@ -413,6 +432,178 @@ function(vc2_patch_intercept_sites generated_dir)
         "vc2_manager_done();"
         "extern \"C\" void vc2_manager_done() noexcept;"
         "battle manager end site")
+    # Intro skip (2026-12-03, owner: no inputs; the notices stay): the title
+    # screen's state machine (Title Part, states 0x08CD41B0) plays the SEGA
+    # logo in state 7 (0x08B84040, MV00) and the opening in state 9
+    # (0x08B84260, MV01 or MV29). Each already copes with a movie that could
+    # not be made: state 7 keeps "no movie" and asks for state 8 at its next
+    # step, state 9 asks for state 10 (the title) at once. With intro skip on,
+    # the first visit of each takes that path (vc2_intro_skip, host/
+    # vc2_controls.cpp): the movie is never made. Site 1 = the logo, 2 = the
+    # opening; the labels are mapped to the edition.
+    set(intro_declaration "extern \"C\" bool vc2_intro_skip(std::uint32_t site) noexcept;")
+    vc2_edition_text("if (vc2_intro_skip(1u)) { ctx.gpr[18] = 0u; goto L_08B84100; }  // intro skip: no SEGA logo movie" intro_logo)
+    vc2_patch_hook("${generated_dir}" 0224 L_08B840B8
+        "ctx.gpr[18] = (0u | 0u);"
+        "${intro_logo}"
+        "${intro_declaration}"
+        "intro skip logo site")
+    vc2_edition_text("if (vc2_intro_skip(2u)) { ctx.gpr[17] = 0u; goto L_08B84364; }  // intro skip: no opening movie" intro_opening)
+    vc2_patch_hook("${generated_dir}" 0224 L_08B842A8
+        "ctx.gpr[31] = (0x08B842B0u);"
+        "${intro_opening}"
+        "${intro_declaration}"
+        "intro skip opening site")
+    # The caution screen before them (state 6, 0x08B83EDC: layout
+    # if_mlx_adv_caution; the Japanese release shows a photosensitivity
+    # warning there, owner 19:54): when it could not be made, the state goes
+    # on to state 7 at its next step. (The opening site's first line holds
+    # 0x08B842B0, so the Japanese table needs it too: missing, that site was
+    # not patched in jp.dll.)
+    vc2_edition_text("if (vc2_intro_skip(3u)) { ctx.gpr[18] = 0u; goto L_08B83F64; }  // intro skip: no caution screen" intro_caution)
+    vc2_patch_hook("${generated_dir}" 0223 L_08B83F24
+        "ctx.gpr[18] = (0u | 0u);"
+        "${intro_caution}"
+        "${intro_declaration}"
+        "intro skip caution site")
+    # Every state change of the game's state machines goes through 0x0881D0A0
+    # (machine, state): the boot trace (VC2_TRACE_BOOT) logs them, with the
+    # caller, to find the load path for Continue (2026-12-03).
+    vc2_patch_hook("${generated_dir}" 0006 L_0881D0A0
+        "ctx.gpr[29] = (ctx.gpr[29] + static_cast<std::uint32_t>(-16));"
+        "vc2_state_request(ctx.gpr[4], ctx.gpr[5], ctx.gpr[31]);"
+        "extern \"C\" void vc2_state_request(std::uint32_t machine, std::uint32_t state, std::uint32_t caller) noexcept;"
+        "state request site")
+    # Its sibling 0x0881D0F8 (the same, with flag 4 instead of 2; 219
+    # callers): marked with the top bit of the state.
+    vc2_patch_hook("${generated_dir}" 0006 L_0881D0F8
+        "ctx.gpr[29] = (ctx.gpr[29] + static_cast<std::uint32_t>(-16));"
+        "vc2_state_request(ctx.gpr[4], ctx.gpr[5] | 0x80000000u, ctx.gpr[31]);"
+        "extern \"C\" void vc2_state_request(std::uint32_t machine, std::uint32_t state, std::uint32_t caller) noexcept;"
+        "state request site (flag 4)")
+    # Continue v2's hooks (2026-12-03 21:10-21:20) walked the game through its
+    # title and load list and answered their questions; the owner rejected
+    # that (20:22). They are taken out of units already patched.
+    vc2_edition_text("if (vc2_continue_title()) goto L_08B84D1C;  // Continue: LOAD" old_title)
+    vc2_edition_text("if (vc2_continue_pick()) { ctx.gpr[2] = 1u; goto L_08B9B0F0; }  // Continue: confirmed" old_pick)
+    vc2_edition_text("if (vc2_continue_loaded()) goto L_08B9B2B8;  // Continue: loaded, on to the game" old_loaded)
+    vc2_unpatch_hook("${generated_dir}" L_08B84C6C "${old_title}" "Continue v2 title site")
+    vc2_unpatch_hook("${generated_dir}" L_08B9B0E8 "${old_pick}" "Continue v2 load list site")
+    vc2_unpatch_hook("${generated_dir}" L_08B9B158 "ctx.gpr[2] = vc2_continue_slot(ctx.gpr[2]);  // Continue: the newest save" "Continue v2 slot site")
+    vc2_unpatch_hook("${generated_dir}" L_08AF85A8 "if (vc2_continue_message()) { ctx.gpr[2] = 0u; ctx.pc = ctx.gpr[31]; return; }  // Continue: message closed" "Continue v2 message site")
+    vc2_unpatch_hook("${generated_dir}" L_08B9B280 "${old_loaded}" "Continue v2 loaded site")
+    # Continue (2026-12-03 v3; host/vc2_controls.cpp, VC2_CONTINUE): the
+    # game's own loads run straight from start-up, no screens on the way:
+    # system data (save manager mode 2), then the newest save (mode 3), then
+    # the title's own hand-over into the game. Each site fires once.
+    set(continue_declaration "extern \"C\" bool vc2_continue_direct(std::uint32_t site) noexcept;")
+    # 1. Title Part state 5, step 0 (0x08B83C88): the start-up notices (push
+    #    of state 4, the notice object) are not shown; on to step 1.
+    # (Not in the Japanese release: there the DLC check comes after the
+    # system data, in Title Part state 4; see the Japanese sites below.)
+    if(NOT VC2_EDITION STREQUAL "jp")
+    vc2_edition_text("if (vc2_continue_direct(1u)) goto L_08B83C94;  // Continue: no notices" continue_notices)
+    vc2_patch_hook("${generated_dir}" 0223 L_08B83C88
+        "ctx.gpr[4] = (ctx.gpr[16] + static_cast<std::uint32_t>(64));"
+        "${continue_notices}" "${continue_declaration}" "Continue notices site")
+    # 2. Mode 2 (0x08B99B68), after the system data was read and marked
+    #    (+0x3D8 = 1 at 0x08B9A124): its notice (message 0x16) is not shown;
+    #    on to its finish (step 0x3E7 at 0x08B99D1C: result OK, close).
+    vc2_edition_text("if (vc2_continue_direct(2u)) { ctx.gpr[4] = aot_mem.aot_load32(ctx.gpr[16] + 160u); goto L_08B99D1C; }  // Continue: no notice" continue_sysload)
+    vc2_patch_hook("${generated_dir}" 0229 L_08B9A128
+        "ctx.gpr[4] = (ctx.gpr[19] | 0u);"
+        "${continue_sysload}" "${continue_declaration}" "Continue system data site")
+    # 3. Title Part state 5, its end (0x08B83E88, normally on to state 7, the
+    #    logos and the title): on to state 11 (the load) instead, the way the
+    #    title menu's LOAD goes there (+0xD4 = 11, then state 3).
+    vc2_edition_text("if (vc2_continue_direct(3u)) { aot_mem.aot_store32(ctx.gpr[16] + 212u, 11u); goto L_08B83EA4; }  // Continue: to the load" continue_to_load)
+    vc2_patch_hook("${generated_dir}" 0223 L_08B83E88
+        "ctx.gpr[4] = (ctx.gpr[16] + static_cast<std::uint32_t>(64));"
+        "${continue_to_load}" "${continue_declaration}" "Continue to the load site")
+    else()
+        # The Japanese release (2026-12-04, checked by disassembly of
+        # NPJH50145): Title Part state 5 (0x08B827EC) runs the system data
+        # (mode 2) first and ends by changing to state 4 (0x08B826CC), which
+        # runs the DLC check and then, when +0xD4 == 0x11, goes to state 6 or
+        # 7 (0x08B82770). Its own addresses, so patched as they are.
+        vc2_patch_jp_native_hook("${generated_dir}" L_08B98CF8 "ctx.gpr[4] = (ctx.gpr[17] | 0u);"
+            "if (vc2_continue_direct(2u)) { ctx.gpr[4] = aot_mem.aot_load32(ctx.gpr[16] + 160u); goto L_08B98818; }  // Continue: no notice"
+            "${continue_declaration}" "Continue system data site (Japanese: mode 2 0x08B98664, message 0x16 at 0x08B98CFC, finish 0x08B98818)")
+        vc2_patch_jp_native_hook("${generated_dir}" L_08B82770 "ctx.gpr[31] = (0x08B82778u);"
+            "if (vc2_continue_direct(3u)) { aot_mem.aot_store32(ctx.gpr[16] + 212u, 11u); goto L_08B827B4; }  // Continue: to the load"
+            "${continue_declaration}" "Continue to the load site (Japanese: state 4's end, state 3 at 0x08B827B4)")
+    endif()
+    # 4. Mode 3 (0x08B9AC44), step 11 after the save headers were read
+    #    (0x08B9B0A4, where the list would be made): the newest save's slot
+    #    goes to +0x3A0 and straight to the load (step 12's push of state 15
+    #    at 0x08B9B1B4, which then moves on to step 13). No list, no message.
+    vc2_edition_text("if (const std::uint32_t slot = vc2_continue_newest()) { aot_mem.aot_store32(ctx.gpr[16] + 928u, slot); { const std::uint32_t step = aot_mem.aot_load32(ctx.gpr[16] + 160u) + 8u; aot_mem.aot_store32(step, aot_mem.aot_load32(step) + 1u); } goto L_08B9B1B4; }  // Continue: the newest save" continue_slot)
+    vc2_patch_hook("${generated_dir}" 0229 L_08B9B0A4
+        "ctx.gpr[31] = (0x08B9B0ACu);"
+        "${continue_slot}"
+        "extern \"C\" std::uint32_t vc2_continue_newest() noexcept;" "Continue slot site")
+    # 5. Mode 3, step 13 after the load checked out (0x08B9B220, where the
+    #    "loaded" message would show): on to step 15 (result OK, close),
+    #    without the message (step 14) or its notices (state 21).
+    vc2_edition_text("if (vc2_continue_direct(5u)) { const std::uint32_t step = aot_mem.aot_load32(ctx.gpr[16] + 160u) + 8u; aot_mem.aot_store32(step, aot_mem.aot_load32(step) + 1u); goto L_08B9B2C4; }  // Continue: loaded" continue_loaded)
+    vc2_patch_hook("${generated_dir}" 0229 L_08B9B220
+        "ctx.gpr[17] = (ctx.gpr[16] + static_cast<std::uint32_t>(212));"
+        "${continue_loaded}" "${continue_declaration}" "Continue loaded site")
+    # The start-up DLC check (DlcManager, state 1 at 0x08A3EFCC; Title Part
+    # state 4) runs (site 1 no longer skips it, 2026-12-04: the DLC wasn't
+    # loaded); only its two notices are passed by:
+    # 6. step 1 (0x08A3F0D8, before message 0x33): on to step 3 (0x08A3F0F8),
+    #    the DLC load, as when that notice is not due.
+    #    (The Japanese DLC check has no notice before; the same notice, message
+    #    0x33, comes in the Japanese save manager's mode 2 instead (owner's run
+    #    2026-12-04 13:30 stopped on it): its step at 0x08B98968 shows it when
+    #    0x088376FC() < 2 and +0x3C4 == 0; on to step 5 at 0x08B98988, as
+    #    when it is not due.)
+    if(NOT VC2_EDITION STREQUAL "jp")
+        vc2_edition_text("if (vc2_continue_direct(6u)) goto L_08A3F0F8;  // Continue: no DLC notice before" continue_dlc_before)
+        vc2_patch_hook("${generated_dir}" 0142 L_08A3F0D8
+            "ctx.gpr[31] = (0x08A3F0E0u);"
+            "${continue_dlc_before}" "${continue_declaration}" "Continue DLC notice site")
+    else()
+        vc2_patch_jp_native_hook("${generated_dir}" L_08B98968 "ctx.gpr[31] = (0x08B98970u);"
+            "if (vc2_continue_direct(6u)) goto L_08B98988;  // Continue: no notice (message 0x33)"
+            "${continue_declaration}" "Continue start-up notice site (Japanese: mode 2, 0x08B98968)")
+    endif()
+    vc2_patch_damage_trace_sites("${generated_dir}")
+    # 7. step 100 (0x08A3F3C8, before message 0x36 after the load): on to the
+    #    end (0x08A3F3E8: step 0x66, return), as when it is not due.
+    vc2_edition_text("if (vc2_continue_direct(7u)) goto L_08A3F3E8;  // Continue: no DLC notice after" continue_dlc_after)
+    vc2_patch_hook("${generated_dir}" 0142 L_08A3F3C8
+        "ctx.gpr[31] = (0x08A3F3D0u);"
+        "${continue_dlc_after}" "${continue_declaration}" "Continue DLC done site")
+endfunction()
+
+# Damage trace (2026-12-04, VC2_DAMAGE_TRACE, host/vc2_cheats.cpp; Europe
+# only: the US and Japanese corpora have no forwarders for these): the game's
+# own damage log, to see where the difficulty acts.
+function(vc2_patch_damage_trace_sites generated_dir)
+    if(NOT VC2_EDITION STREQUAL "eu")
+        return()
+    endif()
+    vc2_patch_hook("${generated_dir}" 0107 L_089B0A74
+        "ctx.gpr[5] = (aot_mem.aot_load32(ctx.gpr[4] + static_cast<std::uint32_t>(112)));"
+        "if (vc2_damage_trace_gate()) { ctx.gpr[2] = 1u; ctx.pc = ctx.gpr[31]; return; }  // damage trace: print"
+        "extern \"C\" bool vc2_damage_trace_gate() noexcept;" "damage trace gate site")
+    vc2_patch_hook("${generated_dir}" 0237 L_08BBB548
+        "ctx.gpr[4] = (ctx.gpr[16] | 0u);"
+        "vc2_debug_text(ctx.gpr[16]);  // damage trace: the formatted line"
+        "extern \"C\" void vc2_debug_text(std::uint32_t text) noexcept;" "damage trace print site")
+    vc2_patch_hook("${generated_dir}" 0107 L_089B2A9C
+        "ctx.gpr[4] = (static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int8_t>(aot_mem.aot_load8(ctx.gpr[4]"
+        "vc2_damage_handicap(ctx.gpr[4], ctx.gpr[21]);  // damage trace: handicap factors"
+        "extern \"C\" void vc2_damage_handicap(std::uint32_t record, std::uint32_t handicap) noexcept;" "damage trace handicap site")
+endfunction()
+
+# A hook at the Japanese release's own addresses (label, first line and call
+# already spelled in them): vc2_patch_hook with no address mapping.
+function(vc2_patch_jp_native_hook generated_dir label first_line call declaration what)
+    set(VC2_EDITION native)
+    vc2_patch_hook("${generated_dir}" 0000 "${label}" "${first_line}" "${call}" "${declaration}" "${what}")
 endfunction()
 
 function(vc2_patch_camera_sites generated_dir)

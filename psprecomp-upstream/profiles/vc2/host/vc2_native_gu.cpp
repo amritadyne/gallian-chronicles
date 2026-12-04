@@ -1919,6 +1919,26 @@ void zoom_backgrounds(std::vector<Placement> &placements, const std::vector<gpu:
     (void)screen_2d;
 }
 
+// Continue (vc2_controls.cpp): while it loads, only the screen clears and the
+// bottom-right corner (the game's "Now Loading" graphic, owner 2026-12-03
+// 20:42) are drawn; everything else is left out, so the screen is black.
+void continue_blackout(std::vector<gpu::DrawCall *> &draws) {
+    if (!continue_screen_hidden()) return;
+    static std::set<std::uint32_t> logged;
+    draws.erase(std::remove_if(draws.begin(), draws.end(),
+                               [](const gpu::DrawCall *call) {
+                                   if (call->clear_mode) return false;
+                                   Extent e;
+                                   const bool corner = screen_extent(*call, e) && e.left >= 300.0f && e.top >= 180.0f;
+                                   if (corner && logged.size() < 12u && logged.insert(call->texture.address).second)
+                                       std::cerr << "[vc2-continue] shown while loading: texture " << hex8(call->texture.address)
+                                                 << " at x " << e.left << ".." << e.right << " y " << e.top << ".." << e.bottom
+                                                 << "\n";
+                                   return !corner;
+                               }),
+                draws.end());
+}
+
 void place_frame(const std::vector<gpu::DrawCall *> &calls) {
     if (!placing_active() || calls.empty()) return;
     std::vector<Placement> placements;
@@ -5074,6 +5094,7 @@ void run_native_list(Runtime &rt, ExecList &list) {
     tab_key_badges(draws);
     save_indicator(draws);
     place_frame(draws);
+    continue_blackout(draws);
 #if defined(PORTABLEKIT_HAS_RENDERER)
     if (renderer != nullptr)
         for (const gpu::DrawCall *call : draws) renderer->submit(*call, memory);

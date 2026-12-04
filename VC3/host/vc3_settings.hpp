@@ -15,6 +15,9 @@ enum class Key {
     // launcher, Network page).
     Online, OnlineCode, OnlinePort, OnlineRouter, OnlineStun,
     OnlineKey, OnlineMyCode, OnlineFriend1, OnlineFriend2, OnlineFriend3,
+    // Intro skip (2026-12-03): the SEGA logo and the intro movie at start-up,
+    // "on"/"off" (vc3_controls.cpp, cmake/vc3_sites.cmake; launcher, Misc).
+    IntroSkip,
     Count
 };
 

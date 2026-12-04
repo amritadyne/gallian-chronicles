@@ -21,6 +21,9 @@ enum class Key {
     // Experimental (2026-11-30): keep the button-prompt images painted for each
     // device and mode, "on"/"off" (vc2_glyphs.cpp; launcher, Controls page).
     PromptCache,
+    // Intro skip (2026-12-03): the SEGA logo and the opening movie at start-up,
+    // "on"/"off" (vc2_controls.cpp, cmake/vc2_step_sites.cmake; launcher, Misc).
+    IntroSkip,
     Count
 };
 

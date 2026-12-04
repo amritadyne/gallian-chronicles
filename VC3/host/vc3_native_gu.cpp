@@ -48,6 +48,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <initializer_list>
 #include <cstdio>
@@ -1363,6 +1364,14 @@ Placement classify(const gpu::DrawCall &call) {
         p.place = Place::Panel;
         p.ax = anchor_of(centre_x - std::fabs(vp.x_scale), centre_x + std::fabs(vp.x_scale), kScreenWidth);
         p.ay = anchor_of(centre_y - std::fabs(vp.y_scale), centre_y + std::fabs(vp.y_scale), kScreenHeight);
+        if (w.trace_frame && w.traced < 800u) {
+            ++w.traced;
+            std::cerr << std::fixed << std::setprecision(1) << "[vc3-wide-trace] f" << w.frame << " #" << w.traced
+                      << " 3D in its own viewport v" << call.vertices.size() << " tex "
+                      << (call.texture.enabled ? hex8(call.texture.address) : std::string("-")) << " centre "
+                      << centre_x << "," << centre_y << " half " << vp.x_scale << "x" << vp.y_scale
+                      << (call.blend.enabled ? " blended" : " opaque") << " -> panel\n";
+        }
         return p;
     }
     if (perspective_of(call)) {
@@ -1371,8 +1380,11 @@ Placement classify(const gpu::DrawCall &call) {
         // academy map's haze over the top 43% of the screen (texture
         // 09a811c0, x -38..518), whose edges showed as a lighter box once
         // Hor+ widened the view. Stretched over the window instead.
-        // Only see-through cards facing the camera (every vertex at the same
-        // depth): a ground plane seen at an angle stays 3D.
+        // Only cards facing the camera (every vertex at the same depth): a
+        // ground plane seen at an angle stays 3D. Opaque ones too (2026-11-30,
+        // owner: on an ultrawide the sky showed only over the PSP's part of
+        // the screen, void beside it): a sky card behind the scene is drawn
+        // the same way, sized to the PSP's view.
         const auto facing_camera = [&]() {
             float low = 1e30f, high = -1e30f;
             for (const gpu::Vertex &vertex : call.vertices) {
@@ -1388,7 +1400,7 @@ Placement classify(const gpu::DrawCall &call) {
             }
             return low > 1e-6f && high - low <= 0.01f * high;
         };
-        if (call.vertices.size() <= 8u && call.blend.enabled && facing_camera()) {
+        if (call.vertices.size() <= 8u && facing_camera()) {
             Extent e;
             const bool known = screen_extent(call, e);
             const bool across = known && e.left <= kEdge && e.right >= kScreenWidth - kEdge;
@@ -1397,12 +1409,12 @@ Placement classify(const gpu::DrawCall &call) {
                 p.known = true;
                 p.extent = e;
                 p.place = Place::Stretch;
-                p.why = "screen card in 3D";
+                p.why = call.blend.enabled ? "screen card in 3D" : "opaque screen card in 3D (sky)";
                 ++w.view;  // still part of a 3D frame
                 return p;
             }
         }
-        if (w.trace_frame && call.vertices.size() <= 8u && call.blend.enabled && w.traced < 800u) {
+        if (w.trace_frame && call.vertices.size() <= 8u && w.traced < 800u) {
             Extent e;
             ++w.traced;
             std::ostringstream line;
@@ -1411,7 +1423,8 @@ Placement classify(const gpu::DrawCall &call) {
                  << (call.texture.enabled ? hex8(call.texture.address) : std::string("-"));
             if (screen_extent(call, e)) line << " x " << e.left << ".." << e.right << " y " << e.top << ".." << e.bottom;
             else line << " (partly behind the eye)";
-            line << (facing_camera() ? " facing camera" : " at an angle") << " -> 3D view";
+            line << (call.blend.enabled ? " blended" : " opaque") << (facing_camera() ? " facing camera" : " at an angle")
+                 << " -> 3D view";
             std::cerr << line.str() << "\n";
         }
         p.place = Place::View;
@@ -1452,6 +1465,20 @@ Placement classify(const gpu::DrawCall &call) {
         p.place = Place::Stretch;
     } else if (full_w && full_h) {
         p.place = see_through ? Place::Stretch : Place::Picture;  // overlays (vignette) stretch, opaque pictures stay whole
+        // An opaque picture over the whole screen drawn far behind everything
+        // (z -30000; the interface sits at z -60..-600) is a sky behind the 3D
+        // view (2026-11-30, owner: in wooded battle maps the sky stopped at the
+        // PSP's area on an ultrawide, void beside it; trace: tex 09b02300, 132
+        // vertices, 0..480 x 0..272, z -30000). Stretched across the window like
+        // the view's Hor+ widening; a 2D screen still puts it back to a picture.
+        // Stretching makes its clouds ~35% wider and faster than on the PSP
+        // at 21:9, but the PSP's own sky moves with the camera the same way
+        // (owner 2026-11-30 12:54), and showing more of the texture instead
+        // ran out of picture (seams, smears): the stretch is kept (owner 13:14).
+        if (!see_through && !call.through && call.world[14] <= -10000.0f) {
+            p.place = Place::Stretch;
+            p.why = "sky behind the 3D view";
+        }
     } else if (full_w && see_through) {
         p.place = Place::Bar;  // stretched across, kept by its own edge up and down
         p.keep_x = true;
@@ -1477,7 +1504,9 @@ void apply_placement(gpu::DrawCall &call, const Placement &p) {
             move_span(call.viewport.scissor_y1, call.viewport.scissor_y2, 136.0f, w.sy);
         }
         return;
-    case Place::Stretch: ++w.stretched; return;
+    case Place::Stretch:
+        ++w.stretched;
+        return;
     case Place::View: ++w.view; break;
     case Place::Panel: ++w.panels; break;
     case Place::Picture: ++w.pillarboxed; break;
@@ -2096,6 +2125,26 @@ void zoom_backgrounds(std::vector<Placement> &placements, const std::vector<gpu:
         p.why = backdrop ? "zoomed backdrop" : beneath ? "zoomed beneath the backdrop" : in_scene ? "zoomed in the scene" : "zoomed layer";
     }
     (void)screen_2d;
+}
+
+// Continue (vc3_controls.cpp): while it loads, only the screen clears and the
+// bottom-right corner (the game's "Now Loading" graphic, owner 2026-12-03
+// 20:42) are drawn; everything else is left out, so the screen is black.
+void continue_blackout(std::vector<gpu::DrawCall *> &draws) {
+    if (!continue_screen_hidden()) return;
+    static std::set<std::uint32_t> logged;
+    draws.erase(std::remove_if(draws.begin(), draws.end(),
+                               [](const gpu::DrawCall *call) {
+                                   if (call->clear_mode) return false;
+                                   Extent e;
+                                   const bool corner = screen_extent(*call, e) && e.left >= 300.0f && e.top >= 180.0f;
+                                   if (corner && logged.size() < 12u && logged.insert(call->texture.address).second)
+                                       std::cerr << "[vc3-continue] shown while loading: texture " << hex8(call->texture.address)
+                                                 << " at x " << e.left << ".." << e.right << " y " << e.top << ".." << e.bottom
+                                                 << "\n";
+                                   return !corner;
+                               }),
+                draws.end());
 }
 
 void place_frame(const std::vector<gpu::DrawCall *> &calls) {
@@ -5728,6 +5777,7 @@ void run_native_list(Runtime &rt, ExecList &list) {
     tab_key_badges(draws);
     save_indicator(draws);
     place_frame(draws);
+    continue_blackout(draws);
 #if defined(PORTABLEKIT_HAS_RENDERER)
     if (renderer != nullptr)
         for (const gpu::DrawCall *call : draws) renderer->submit(*call, memory);
