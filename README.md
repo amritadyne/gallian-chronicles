@@ -1,5 +1,11 @@
 # Gallian Chronicles
 
+<a href="https://recomplauncher.com">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg">
+<img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48">
+</picture></a>
+
 Native Windows ports of **Valkyria Chronicles II** and **Valkyria Chronicles 3**
 (PSP). Releases come with a launcher, **Gallian Chronicles**, that sets both up and runs them.
 
