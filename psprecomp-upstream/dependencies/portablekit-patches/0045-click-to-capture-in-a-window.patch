@@ -1,0 +1,50 @@
+Windowed: the pointer is taken again only after a click inside the window once
+it lost focus, so alt-tabbing back no longer traps the pointer over other
+windows and the edges stay free to resize (GitHub issue #7). Needs 0044.
+(2026-12-05)
+
+--- a/host/gpu/vulkan_renderer.cpp
++++ b/host/gpu/vulkan_renderer.cpp
+@@ -941,6 +941,11 @@
+     // Keyboard and mouse (input/bindings.hpp). Mouse buttons are followed
+     // through their events, so a scripted click counts like a real one.
+     bool pointer_free{};
++    // In a window, the pointer is taken again only after a click inside it
++    // once the window lost focus (GitHub issue #7, 2026-12-05): alt-tabbing
++    // back no longer traps the pointer over other windows, and the window's
++    // edges and title bar stay free to move and resize it.
++    bool waiting_for_click{};
+     bool scripted_input{};
+     bool mouse_captured{};
+     std::uint32_t mouse_buttons{};  // bit n: SDL mouse button n held
+@@ -1042,7 +1047,7 @@
+     void update_pointer(bool focused) {
+         const bool minimized = (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0u;
+         bool wanted = settings::current().mouse && game_input && !pointer_free && !minimized &&
+-                      (focused || scripted_input);
++                      (focused || scripted_input) && (!waiting_for_click || scripted_input);
+ #if defined(__ANDROID__)
+         // A phone has no mouse to capture until one is actually used.
+         wanted = wanted && real_mouse_seen;
+@@ -5547,6 +5552,13 @@
+              event.button.which != SDL_TOUCH_MOUSEID))
+             impl_->real_mouse_seen = true;
+         impl_->handle_touch(event);
++        // Windowed: after focus is lost, wait for a click inside the window
++        // (that click only takes the pointer; it is not passed to the game).
++        if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && impl_->display_mode == settings::DisplayMode::Window)
++            impl_->waiting_for_click = true;
++        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.which != SDL_TOUCH_MOUSEID &&
++            event.button.windowID == SDL_GetWindowID(impl_->window))
++            impl_->waiting_for_click = false;
+         if (event.type == SDL_EVENT_MOUSE_MOTION && impl_->mouse_captured && event.motion.which != SDL_TOUCH_MOUSEID &&
+             (!impl_->scripted_input || event.motion.which == kScriptedMouse)) {
+             impl_->mouse_motion.x += event.motion.xrel;
+@@ -5963,6 +5975,7 @@
+     }
+     const DisplayMode previous = display_mode;
+     display_mode = mode;
++    if (mode != DisplayMode::Window) waiting_for_click = false;  // full screen: nothing to click past
+     switch (mode) {
+     case DisplayMode::Fullscreen:
+         SDL_SetWindowBordered(window, true);
