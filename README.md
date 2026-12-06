@@ -34,6 +34,8 @@ Each disc image is checked by its hash before anything is set up.
 - Modern keyboard-and-mouse and controller controls. Button prompts and
   glyphs, in menus and in text, follow the device in use (PlayStation, Xbox,
   keyboard and mouse).
+- Exit from inside the game: Esc on the keyboard, or both sticks pressed in
+  (L3 + R3) on a controller, asks "Exit the game?".
 - An in-game Settings screen added to the games' own menus.
 - Texture packs (PPSSPP layout) and sharper text and symbols.
 - Rewritable game text: the games load text override files

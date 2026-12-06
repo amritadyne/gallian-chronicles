@@ -861,6 +861,9 @@ void register_extra_hle(HleRegistrar &hle) {
     // hint and the touch-screen buttons (only the FPS counter, ours, stays).
     if (env("PORTABLEKIT_MENU") == nullptr) {
         ui::set_menu_enabled(false);
+        // Esc (or L3+R3) asks "Exit the game?" instead (owner 2026-12-06: Esc
+        // has no game control any more; GitHub issue #7 asked for an exit).
+        ui::set_exit_prompt_enabled(true);
         settings::current().menu_hint_seen = true;
         settings::current().touch_controls = false;
     }

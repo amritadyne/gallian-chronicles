@@ -48,6 +48,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <set>
@@ -690,6 +691,22 @@ struct VulkanRenderer::Impl {
     settings::DisplayMode display_mode{settings::DisplayMode::Window};
     SDL_Rect windowed_rect{};
     bool windowed_rect_known{};
+    // Windowed: its last place and size (not maximized), kept in window.txt in
+    // the data folder and used for the next start (GitHub issue #7, 2026-12-06).
+    SDL_Rect remembered_rect{};
+    bool remembered_known{};
+    void note_window_place() {
+        if (window == nullptr || display_mode != settings::DisplayMode::Window) return;
+        const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+        if ((flags & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED | SDL_WINDOW_FULLSCREEN)) != 0u) return;
+        SDL_Rect rect{};
+        if (SDL_GetWindowPosition(window, &rect.x, &rect.y) && SDL_GetWindowSize(window, &rect.w, &rect.h) &&
+            rect.w > 0 && rect.h > 0) {
+            remembered_rect = rect;
+            remembered_known = true;
+        }
+    }
+    void save_window_place();
     VkInstance instance{};
     VkSurfaceKHR surface{};
     VkPhysicalDevice physical_device{};
@@ -2174,6 +2191,56 @@ void VulkanRenderer::Impl::collect_gpu_time(std::uint32_t from) {
 }
 
 VulkanRenderer::VulkanRenderer() : impl_(std::make_unique<Impl>()) {}
+namespace {
+// window.txt: "x y width height maximized resolution" (the render resolution the
+// size was chosen under: another one makes the window open at its own size).
+std::filesystem::path window_place_file() { return install::user_data_directory() / "window.txt"; }
+
+struct WindowPlace {
+    SDL_Rect rect{};
+    bool maximized{};
+    std::string resolution;
+};
+
+std::optional<WindowPlace> read_window_place() {
+    std::ifstream in(window_place_file());
+    WindowPlace place;
+    int maximized = 0;
+    if (!(in >> place.rect.x >> place.rect.y >> place.rect.w >> place.rect.h >> maximized)) return std::nullopt;
+    std::getline(in >> std::ws, place.resolution);
+    if (place.rect.w < 160 || place.rect.h < 90) return std::nullopt;
+    place.maximized = maximized != 0;
+    return place;
+}
+
+// Whether a window's top strip (its title bar) would be on a display.
+bool place_visible(const SDL_Rect &rect) {
+    int count = 0;
+    SDL_DisplayID *displays = SDL_GetDisplays(&count);
+    bool visible = false;
+    const SDL_Rect title{rect.x, rect.y, rect.w, 32};
+    for (int i = 0; displays != nullptr && i < count && !visible; ++i) {
+        SDL_Rect usable{}, overlap{};
+        visible = SDL_GetDisplayUsableBounds(displays[i], &usable) && SDL_GetRectIntersection(&title, &usable, &overlap) &&
+                  overlap.w >= 64 && overlap.h >= 8;
+    }
+    SDL_free(displays);
+    return visible;
+}
+}  // namespace
+
+void VulkanRenderer::Impl::save_window_place() {
+    if (window == nullptr || display_mode != settings::DisplayMode::Window) return;
+    note_window_place();
+    if (!remembered_known) return;
+    const bool maximized = (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) != 0u;
+    std::error_code error;
+    std::filesystem::create_directories(window_place_file().parent_path(), error);
+    std::ofstream out(window_place_file(), std::ios::trunc);
+    out << remembered_rect.x << ' ' << remembered_rect.y << ' ' << remembered_rect.w << ' ' << remembered_rect.h << ' '
+        << (maximized ? 1 : 0) << ' ' << settings::format_resolution(settings::current().resolution) << '\n';
+}
+
 VulkanRenderer::~VulkanRenderer() { shutdown(); }
 
 bool VulkanRenderer::available() const noexcept { return impl_ && impl_->ready; }
@@ -2296,13 +2363,27 @@ bool VulkanRenderer::initialize(const RendererConfig &config, std::string &error
         window_width = std::max(320, static_cast<int>(std::lround(width)));
         window_height = std::max(180, static_cast<int>(std::lround(height)));
     }
+    // Windowed: where and how big it was last time (window.txt), if that is
+    // still on a display; its size only under the same render resolution.
+    std::optional<WindowPlace> place;
+    if (display_mode == settings::DisplayMode::Window) {
+        place = read_window_place();
+        if (place && !place_visible(place->rect)) place.reset();
+        if (place && place->resolution == settings::format_resolution(player.resolution)) {
+            window_width = place->rect.w;
+            window_height = place->rect.h;
+        }
+    }
     // Centred on the chosen display, so fullscreen and borderless take that one.
     {
         const SDL_PropertiesID props = SDL_CreateProperties();
         SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, config.title.c_str());
         SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, window_width);
         SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, window_height);
-        if (chosen_display != 0u) {
+        if (place) {
+            SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, place->rect.x);
+            SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, place->rect.y);
+        } else if (chosen_display != 0u) {
             SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(chosen_display));
             SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(chosen_display));
         }
@@ -2317,6 +2398,13 @@ bool VulkanRenderer::initialize(const RendererConfig &config, std::string &error
     impl.display_mode = (window_flags & SDL_WINDOW_FULLSCREEN) != 0u ? settings::DisplayMode::Fullscreen
                                                                      : settings::DisplayMode::Window;
     if (display_mode == settings::DisplayMode::Borderless) impl.apply_display_mode(display_mode);
+    if (place) {
+        // The place it opened at counts as remembered, so a start without a move
+        // keeps it; maximized again if it was.
+        impl.remembered_rect = SDL_Rect{place->rect.x, place->rect.y, window_width, window_height};
+        impl.remembered_known = true;
+        if (place->maximized) SDL_MaximizeWindow(impl.window);
+    }
 
     std::uint32_t extension_count = 0u;
     const char *const *sdl_extensions = SDL_Vulkan_GetInstanceExtensions(&extension_count);
@@ -5537,6 +5625,7 @@ bool VulkanRenderer::pump_events() {
             impl_->display_mode == settings::DisplayMode::Borderless)
             impl_->cover_display();
         if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) impl_->swapchain_dirty = true;
+        if (event.type == SDL_EVENT_WINDOW_MOVED || event.type == SDL_EVENT_WINDOW_RESIZED) impl_->note_window_place();
         // A phone turned from one landscape to the other keeps its size; only
         // the display's transform changes.
         if (event.type == SDL_EVENT_DISPLAY_ORIENTATION) impl_->swapchain_check = true;
@@ -8654,6 +8743,7 @@ void VulkanRenderer::shutdown() {
         SDL_CloseGamepad(impl_->gamepad);
         impl_->gamepad = nullptr;
     }
+    if (impl_) impl_->save_window_place();
     if (!impl_ || impl_->device == VK_NULL_HANDLE) {
         if (impl_ && impl_->window != nullptr) {
             SDL_DestroyWindow(impl_->window);

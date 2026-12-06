@@ -1618,6 +1618,20 @@ bool &menu_enabled_flag() {
 void set_menu_enabled(bool enabled) { menu_enabled_flag() = enabled; }
 bool menu_enabled() { return menu_enabled_flag(); }
 
+namespace {
+bool &exit_prompt_enabled_flag() {
+    static bool enabled = false;
+    return enabled;
+}
+bool &exit_prompt_pending() {
+    static bool pending = false;
+    return pending;
+}
+} // namespace
+
+void set_exit_prompt_enabled(bool enabled) { exit_prompt_enabled_flag() = enabled; }
+bool exit_prompt_requested() { return std::exchange(exit_prompt_pending(), false); }
+
 bool menu_requested() {
     Layer &layer = Layer::get();
     if (!layer.attached() || text_input_open()) return false;
@@ -1625,7 +1639,56 @@ bool menu_requested() {
     // the menu off, so the request never lingers or reaches the game.
     const bool touched = layer.renderer().take_touch_menu();
     const bool toggled = layer.take_menu_toggle();
+    // With the menu off, Esc or L3+R3 asks to exit instead, where enabled.
+    if (!menu_enabled_flag() && toggled && exit_prompt_enabled_flag()) exit_prompt_pending() = true;
     return menu_enabled_flag() && (toggled || touched);
+}
+
+bool run_exit_prompt() {
+    Layer &layer = Layer::get();
+    layer.renderer().set_game_input(false);
+    layer.set_interactive(true);
+    bool exit = false, opened = false;
+    const bool window_open = layer.run(
+        [&] {
+            // Esc or L3+R3 again, or the back button, closes it.
+            const bool toggled = layer.take_menu_toggle();
+            const bool back = layer.take_back();
+            const ImGuiKey cancel = layer.confirm_south() ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceDown;
+            const bool pad_back = ImGui::IsKeyPressed(cancel, false);
+            if (opened && (toggled || back || pad_back)) return false;
+            if (!ImGui::IsPopupOpen("##exit")) ImGui::OpenPopup("##exit");
+            const ImGuiIO &io = ImGui::GetIO();
+            const float font = layer.font_size();
+            ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f}, ImGuiCond_Always, {0.5f, 0.5f});
+            ImGui::SetNextWindowSize({std::min(io.DisplaySize.x * 0.9f, font * 22.0f), 0.0f}, ImGuiCond_Always);
+            bool keep_open = true;
+            if (ImGui::BeginPopupModal("##exit", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
+                opened = true;
+                heading("Exit the game?");
+                paragraph("Progress since your last save is lost.", colors::kTextDim);
+                ImGui::Dummy({0.0f, font * 0.6f});
+                const float gap = font * 0.6f;
+                const float width = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
+                if (big_button("Exit", width, true)) {
+                    exit = true;
+                    keep_open = false;
+                }
+                ImGui::SameLine(0.0f, gap);
+                if (big_button("Cancel", width)) keep_open = false;
+                // Cancel is the safe default.
+                ImGui::SetItemDefaultFocus();
+                ImGui::Dummy({0.0f, font * 0.2f});
+                hints({{Control::Confirm, "Select"}, {Control::Back, "Cancel"}});
+                if (!keep_open) ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+            return keep_open;
+        },
+        true);
+    layer.set_interactive(false);
+    layer.renderer().set_game_input(true);
+    return exit || !window_open;
 }
 
 bool run_menu() {

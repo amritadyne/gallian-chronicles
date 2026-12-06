@@ -38,6 +38,15 @@ void set_status_overlay(bool (*visible)(), void (*draw)());
 void set_menu_enabled(bool enabled);
 [[nodiscard]] bool menu_enabled();
 
+// With the menu off, a profile can have Esc (or L3+R3) ask "Exit the game?"
+// instead (Gallian Chronicles, 2026-12-06). exit_prompt_requested(), after
+// menu_requested() in a frame, says once that it was asked for;
+// run_exit_prompt() shows it over the last game frame (the caller pauses the
+// game around it) and is true when the player chose to exit.
+void set_exit_prompt_enabled(bool enabled);
+[[nodiscard]] bool exit_prompt_requested();
+bool run_exit_prompt();
+
 // Whether the menu, opened now, pauses the game. Settings decide: "Pause the
 // game when the menu opens", and during ad hoc play "Pause during
 // multiplayer", off by default because a paused game stops answering its

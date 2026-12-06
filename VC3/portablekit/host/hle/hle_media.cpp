@@ -376,6 +376,18 @@ void present_frame(Runtime &rt) {
             // drawn over each frame and takes all input until it closes.
             ui::open_menu_over_game();
         }
+    } else if (ui::exit_prompt_requested()) {
+        // The menu is off and the profile asks "Exit the game?" instead
+        // (ui::set_exit_prompt_enabled): always paused, like the menu.
+        renderer.pause_interpolation();
+        audio::AudioSink::instance().set_paused(true);
+        stall_watchdog::note_menu(true);
+        const bool exit = ui::run_exit_prompt();
+        stall_watchdog::note_menu(false);
+        audio::AudioSink::instance().set_paused(false);
+        kernel().resync_real_time();
+        perf::restart_measurement();
+        if (exit) rt.stop("quit from the menu");
     }
 #else
     (void)rt;

@@ -555,7 +555,12 @@ int main(int argc, char **argv) {
         std::cout << portablekit::kernel().describe_threads() << "\n";
         runtime.report_hle_histogram();
         portablekit::gpu::GeState::report_ignored_commands();
-        return runtime.stop_reason().empty() ? 0 : 4;
+        // The player closing the window or quitting from the menu is a normal end,
+        // not a failure (launchers showed "closed with code 4": GitHub issue #7,
+        // 2026-12-06); 4 stays for a runtime stopped by anything else.
+        const std::string &stopped = runtime.stop_reason();
+        if (stopped.empty() || stopped == "window closed" || stopped == "quit from the menu") return 0;
+        return 4;
     } catch (const std::exception &e) {
         portablekit::adhoc_shutdown();
         std::cerr << portablekit::game().app_name << " error: " << e.what() << "\n";

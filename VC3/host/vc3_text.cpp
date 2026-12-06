@@ -414,7 +414,9 @@ const std::map<std::string, Token> &tokens() {
         // symbol cut out (not the font's own ○ × △ □).
         const auto face = [](const char *symbol) { return Spec{Kind::Face, symbol, 0u}; };
         t["×"] = {{face("cross"), {Kind::Disc, "A", 0u}, key("Space")}};
-        t["○"] = {{face("circle"), {Kind::Disc, "B", 0u}, key("Esc")}};
+        // ○ on the keyboard: the right click, which goes back nearly everywhere
+        // (Esc has no game control any more: owner 2026-12-06).
+        t["○"] = {{face("circle"), {Kind::Disc, "B", 0u}, {Kind::Mouse, "right", 0u}}};
         t["△"] = {{face("triangle"), {Kind::Disc, "Y", 0u}, key("Q")}};
         t["□"] = {{face("square"), {Kind::Disc, "X", 0u}, key("C")}};
         t["{L}"] = {{{Kind::Pill, "L1", 0u}, {Kind::Pill, "LB", 0u}, key("1")}};
@@ -454,7 +456,7 @@ const std::map<std::string, Token> &tokens() {
         for (char c = '0'; c <= '9'; ++c) keys.emplace_back(std::string("NUM") + c, std::string("Num") + c);
         for (const auto &[id, cap] : keys) t["{KEY:" + id + "}"] = {{key(cap), key(cap), key(cap)}};
         // The Japanese release confirms with Circle: there the keys' Cross and
-        // Circle trade places (vc3_controls.cpp), so ○ is Space and × is Esc,
+        // Circle trade places (vc3_controls.cpp), so ○ is Space and × is the right click,
         // and the left click (confirm) is Circle on a pad.
         if (japan_confirm_swapped()) {
             std::swap(t["×"].device[kKeyboard], t["○"].device[kKeyboard]);

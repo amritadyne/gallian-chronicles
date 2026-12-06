@@ -45,11 +45,11 @@
 //   (menus: Space, Enter)          Cross           Cross          Cross           Cross
 //   Toggle aiming (right click)    Square (aim)    Circle (stop)  Circle (back),  Circle (back)
 //                                                                 held Triangle *
-//   Back / end turn (Esc, Bksp)    Circle (crouch at sandbags, else end; stop aiming; back)
+//   Back / end turn (Backspace)    Circle (crouch at sandbags, else end; stop aiming; back)
 //   Context (E; owner's choice:    Circle          -              -               -
 //     easy to reach): the game's own contextual Circle (crouch or crawl at
 //     cover, capture a base), so with nothing to act on it ends the action
-//     like Esc
+//     like Backspace
 //   Select previous / next item    -               -              L / R           L / R
 //     (1 / 2)                                      (change weapon: C only, owner's choice 2026-11-11; with
 //                                                  1 as well the prompts kept switching between the two)
@@ -202,9 +202,10 @@ std::array<KbmButton, 14> &kbm_buttons() {
         // After the right button: on the map its prompt stays the right click.
         {"Q", {kKeyQ, 0}, 0, {kTriangle, kTriangle, kTriangle, kTriangle}, "Q"},
         {"Space / Enter", {kKeySpace, kKeyEnter}, 0, {kCross, kCross, kCross, kCross}, "Space"},
-        // Before Esc: in Action Mode its prompt is E, the context button.
+        // Before Backspace: in Action Mode its prompt is E, the context button.
+        // Esc has no game control (owner 2026-12-06): it asks to exit the game.
         {"E (context)", {kKeyE, 0}, 0, {kCircle, 0u, 0u, 0u}, "E"},
-        {"Esc / Backspace", {kKeyEscape, kKeyBackspace}, 0, {kCircle, kCircle, kCircle, kCircle}, "Esc"},
+        {"Backspace", {kKeyBackspace, 0}, 0, {kCircle, kCircle, kCircle, kCircle}, "Bksp"},
         {"1", {kKey1, 0}, 0, {0u, 0u, kL, kL}, "1"},
         // After the right button: in Action Mode the prompt for Square stays
         // the right click (aim); in Target Mode it is C (change weapon). Held
@@ -252,7 +253,7 @@ void clear_portablekit_button_bindings() {
                                 Action::Start, Action::Select})
         bindings[static_cast<std::size_t>(action)] = input::Slots{input::kNone, input::kNone};
     std::cerr << "[vc3-controls] keyboard and mouse: VC4 defaults (left click act / fire, right click toggles "
-                 "aiming, Esc back / end / crouch, 1 / 2 previous / next (menus, map), C change weapon, A / D lock target while aiming, R reset "
+                 "aiming, Backspace back / end / crouch, Esc exit, 1 / 2 previous / next (menus, map), C change weapon, A / D lock target while aiming, R reset "
                  "camera, F interface, X end turn instant, Q Triangle, C Square; the mouse drives the stick while the right button "
                  "is held on the academy map or C in menus)\n";
 }
@@ -854,6 +855,14 @@ bool kbm_prompt(std::uint32_t psp_button, KbmPrompt &out) { return kbm_prompt_in
 
 bool kbm_prompt_in(std::uint32_t psp_button, int context, KbmPrompt &out) {
     if (controls_preset() != ControlsPreset::Modern || context < 0 || context > 3) return false;
+    // On the march map a quick right click is Circle (back; kbm_buttons_now),
+    // so Circle's prompt there is the right click, not Backspace (owner
+    // 2026-12-06). Not on the battle map, where it is Triangle at once.
+    if (context == kOnMap && psp_button == kCircle && !in_battle()) {
+        out.mouse = kMouseRight;
+        out.cap = nullptr;
+        return true;
+    }
     for (const KbmButton &button : kbm_buttons()) {
         if (button.out[context] != psp_button) continue;
         out.mouse = button.cap == nullptr ? button.mouse : 0;
