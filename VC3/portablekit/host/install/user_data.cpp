@@ -1,3 +1,4 @@
+#include "app_paths.hpp"
 #include "../profile.hpp"
 #include "install/user_data.hpp"
 
@@ -5,6 +6,7 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <iostream>
 #include <system_error>
 
 #if defined(PORTABLEKIT_HAS_SDL)
@@ -25,12 +27,38 @@ std::string trim(const std::string &text) {
     return text.substr(first, last - first + 1u);
 }
 
-#if !defined(PORTABLEKIT_HAS_SDL)
 std::filesystem::path environment_path(const char *name) {
     const char *value = std::getenv(name);
     return value != nullptr && *value != '\0' ? path_from_utf8(value) : std::filesystem::path{};
 }
+
+// Earlier builds kept their data where SDL_GetPrefPath puts it (on Windows
+// %APPDATA%\<organization>\<application>). That folder is no longer used; say
+// so once if it is there, so nothing in it is lost without a word.
+void note_old_location(const std::filesystem::path &now) {
+    static bool noted = false;
+    if (noted) return;
+    noted = true;
+    const char *organization = portablekit::game().data_organization;
+    const char *application = portablekit::game().data_application;
+    if (organization == nullptr || application == nullptr) return;
+    std::filesystem::path base;
+#if defined(_WIN32)
+    base = environment_path("APPDATA");
+#elif defined(__APPLE__)
+    if (const auto home = environment_path("HOME"); !home.empty()) base = home / "Library" / "Application Support";
+#else
+    base = environment_path("XDG_DATA_HOME");
+    if (const auto home = environment_path("HOME"); base.empty() && !home.empty()) base = home / ".local" / "share";
 #endif
+    if (base.empty()) return;
+    std::error_code ec;
+    const std::filesystem::path old = base / organization / application;
+    if (!std::filesystem::is_directory(old, ec) || std::filesystem::equivalent(old, now, ec)) return;
+    std::cerr << "[portablekit] an older build's data folder is still at " << path_to_utf8(old)
+              << ": it is not used; this game's data folder is " << path_to_utf8(now)
+              << " (move its contents there to keep them)\n";
+}
 
 } // namespace
 
@@ -45,26 +73,15 @@ std::filesystem::path path_from_utf8(const std::string &text) {
 
 std::filesystem::path user_data_directory() {
     if (const char *dir = portablekit::env("DATA_DIR"); dir != nullptr && *dir != '\0') return path_from_utf8(dir);
-#if defined(PORTABLEKIT_HAS_SDL)
-    char *pref = SDL_GetPrefPath(portablekit::game().data_organization, portablekit::game().data_application);
-    if (pref == nullptr) throw psprecomp::Error(std::string("Cannot determine the user data directory: ") + SDL_GetError());
-    std::filesystem::path result = path_from_utf8(pref);
-    SDL_free(pref);
-    return result;
-#else
-    // The locations SDL_GetPrefPath uses, so builds with and without SDL agree.
-    std::filesystem::path base;
-#if defined(_WIN32)
-    base = environment_path("APPDATA");
-#elif defined(__APPLE__)
-    if (const auto home = environment_path("HOME"); !home.empty()) base = home / "Library" / "Application Support";
-#else
-    base = environment_path("XDG_DATA_HOME");
-    if (const auto home = environment_path("HOME"); base.empty() && !home.empty()) base = home / ".local" / "share";
-#endif
+    // Portable: beside the executable, never in the user's profile folders.
+    const char *folder = portablekit::game().portable_data_folder;
+    const std::filesystem::path base = portablekit::executable_directory();
     if (base.empty()) throw psprecomp::Error(std::string("Cannot determine the user data directory; set ") + portablekit::env_name("DATA_DIR"));
-    return base / portablekit::game().data_organization / portablekit::game().data_application;
-#endif
+    const std::filesystem::path result = base / (folder != nullptr && *folder != '\0' ? folder : "data");
+    std::error_code ec;
+    std::filesystem::create_directories(result, ec);
+    note_old_location(result);
+    return result;
 }
 
 SettingsEntries read_settings_file(const std::filesystem::path &data_dir) {

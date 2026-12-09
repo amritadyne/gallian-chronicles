@@ -982,6 +982,9 @@ const GameProfile &game() {
         .env_prefix = "VC2",
         .data_organization = "LansealAcademy",
         .data_application = "VC2Native",
+        // Portable: Europe's data folder beside the executable unless the
+        // launcher names one (VC2_DATA_DIR), as the launcher's own default.
+        .portable_data_folder = "portablekit-data",
         .disc_id = "ULES01417",
         .disc_id_display = "ULES-01417",
         .game_title = "Valkyria Chronicles II",

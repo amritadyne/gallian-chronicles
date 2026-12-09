@@ -570,6 +570,7 @@ function(vc2_patch_intercept_sites generated_dir)
             "${continue_declaration}" "Continue start-up notice site (Japanese: mode 2, 0x08B98968)")
     endif()
     vc2_patch_damage_trace_sites("${generated_dir}")
+    vc2_patch_scope_fade_sites("${generated_dir}")
     # 7. step 100 (0x08A3F3C8, before message 0x36 after the load): on to the
     #    end (0x08A3F3E8: step 0x66, return), as when it is not due.
     vc2_edition_text("if (vc2_continue_direct(7u)) goto L_08A3F3E8;  // Continue: no DLC notice after" continue_dlc_after)
@@ -581,6 +582,38 @@ endfunction()
 # Damage trace (2026-12-04, VC2_DAMAGE_TRACE, host/vc2_cheats.cpp; Europe
 # only: the US and Japanese corpora have no forwarders for these): the game's
 # own damage log, to see where the difficulty acts.
+# The sniper scope's black fade (2026-12-09): event 0x14 of the handler at
+# 0x0897FD5C runs a 10-unit timer at +0x7C: mode 1 (+0x78) adds the step (time
+# block +28) until 10 (load at 0x0897FEB4), mode 2 takes it off down to 0
+# (load at 0x0897FF08); the black quad's alpha is timer x 255 / 10. At the
+# game's rate that is 5 frames each way; at a high frame rate it took longer
+# with every rate. Right after each load, vc2_scope_fade_step(object, step,
+# which) gives the amount (host/vc2_tick.cpp). Europe and North America.
+# (A first try hooked the HUD panel fade at 0x08972E1C, which is not this
+# fade: those two hooks are taken out.)
+function(vc2_patch_scope_fade_sites generated_dir)
+    vc2_unpatch_hook("${generated_dir}" L_08973018
+        "ctx.fpr[13] = vc2_scope_fade_step(ctx.gpr[16], ctx.fpr[13], 1u);  // panel fade in: the step to add"
+        "panel fade-in site")
+    vc2_unpatch_hook("${generated_dir}" L_08973160
+        "ctx.fpr[13] = vc2_scope_fade_step(ctx.gpr[16], ctx.fpr[13], 2u);  // panel fade out: the step to add"
+        "panel fade-out site")
+    if(VC2_EDITION STREQUAL "jp")
+        return()
+    endif()
+    set(declaration "extern \"C\" float vc2_scope_fade_step(std::uint32_t object, float step, std::uint32_t which) noexcept;  // vc2 panel fade site")
+    vc2_patch_hook("${generated_dir}" 0094 L_0897FEB8
+        "ctx.gpr[4] = (16672u << 16u);"
+        "ctx.fpr[13] = vc2_scope_fade_step(ctx.gpr[16], ctx.fpr[13], 3u);  // scope fade in: the step to add"
+        "${declaration}"
+        "scope fade-in site")
+    vc2_patch_hook("${generated_dir}" 0094 L_0897FF0C
+        "ctx.fpr[12] = ctx.fpr[12] - ctx.fpr[13];"
+        "ctx.fpr[13] = vc2_scope_fade_step(ctx.gpr[16], ctx.fpr[13], 4u);  // scope fade out: the step to take off"
+        "${declaration}"
+        "scope fade-out site")
+endfunction()
+
 function(vc2_patch_damage_trace_sites generated_dir)
     if(NOT VC2_EDITION STREQUAL "eu")
         return()

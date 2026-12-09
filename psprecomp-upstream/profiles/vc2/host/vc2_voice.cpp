@@ -162,6 +162,7 @@ struct Layout {
     std::uint64_t size{};
     std::size_t replaced{};
     std::size_t total{};
+    std::vector<std::string> kept;  // this release's lines the voice disc lacks
 };
 
 std::shared_ptr<const Layout> build_layout(const Archive &own, const Archive &other) {
@@ -187,6 +188,7 @@ std::shared_ptr<const Layout> build_layout(const Archive &own, const Archive &ot
         const std::uint64_t size = from_other ? found->second->size : entry.size;
         const std::uint64_t source = from_other ? found->second->offset : entry.offset;
         if (from_other) ++layout->replaced;
+        else layout->kept.push_back(entry.name);
         put32(layout->header.data() + 8 + i * 8, cursor);
         put32(layout->header.data() + 12 + i * 8, size);
         if (size != 0u) layout->parts.push_back({cursor, size, from_other ? Layout::From::Other : Layout::From::Own, source});
@@ -400,8 +402,345 @@ private:
     std::shared_ptr<OtherDisc> other_;
 };
 
+// The battle voices (2026-12-09, GitHub issue #8): a unit's short shouts in
+// battle are not in OD_VOICE.AFS but in ODIN.CPK, 123 packs OD_VOICE_0001.MVP
+// .. OD_VOICE_0123.MVP ("OMVP", five ADX clips each, stored in the game's file
+// cipher). With the option on, the game reads ODIN.CPK as it is, except that
+// its file list (the TOC) sends each pack the voice disc's CPK also has to
+// that disc's copy, appended after the end of this release's file. The packs
+// are taken as stored (cipher and all); each carries its own key.
+//
+// A CPK: a "CPK " chunk (16 bytes, then a CRI @UTF table: TocOffset,
+// ContentOffset, ItocOffset, ...), then a "TOC " chunk whose @UTF table has a
+// row per file (DirName, FileName, FileSize, ExtractSize, FileOffset). An
+// @UTF table may be stored XORed with CRI's mask (m = 0x655F, m *= 0x4115).
+// FileOffset counts from the TOC or from the content (whichever holds the
+// files: found by looking). Only archives with a TOC are handled (VC2's has
+// no ITOC).
+
+constexpr const char *kCpkArchive = "PSP_GAME/USRDIR/ODIN.CPK";
+constexpr const char *kBattleVoicePrefix = "OD_VOICE_";
+
+std::uint32_t be32(const std::uint8_t *p) {
+    return (static_cast<std::uint32_t>(p[0]) << 24u) | (static_cast<std::uint32_t>(p[1]) << 16u) |
+           (static_cast<std::uint32_t>(p[2]) << 8u) | p[3];
+}
+std::uint16_t be16(const std::uint8_t *p) { return static_cast<std::uint16_t>((p[0] << 8u) | p[1]); }
+
+std::vector<std::uint8_t> utf_mask(std::size_t length) {
+    std::vector<std::uint8_t> mask(length);
+    std::uint32_t m = 0x655Fu;
+    for (auto &b : mask) {
+        b = static_cast<std::uint8_t>(m & 0xFFu);
+        m *= 0x4115u;
+    }
+    return mask;
+}
+
+// One @UTF field of a row: its value and, for a per-row field, where its
+// bytes are in the table.
+struct UtfField {
+    std::uint64_t value{};
+    std::string text;
+    std::size_t at = std::string::npos;  // npos: a constant of the column
+    std::size_t width{};
+};
+using UtfRow = std::unordered_map<std::string, UtfField>;
+
+// Parses a plain (unmasked) @UTF table.
+bool parse_utf(const std::vector<std::uint8_t> &d, std::vector<UtfRow> &rows) {
+    if (d.size() < 32u || std::memcmp(d.data(), "@UTF", 4) != 0) return false;
+    const std::uint32_t rows_at = be32(d.data() + 8) + 8u, strings_at = be32(d.data() + 12) + 8u;
+    const std::uint16_t columns = be16(d.data() + 24), row_length = be16(d.data() + 26);
+    const std::uint32_t count = be32(d.data() + 28);
+    const auto text_at = [&](std::uint32_t offset) {
+        std::string s;
+        for (std::size_t i = strings_at + offset; i < d.size() && d[i] != 0u; ++i) s.push_back(static_cast<char>(d[i]));
+        return s;
+    };
+    const auto width_of = [](std::uint8_t type) -> std::size_t {
+        switch (type) {
+        case 0: case 1: return 1u;
+        case 2: case 3: return 2u;
+        case 4: case 5: case 8: case 0xA: return 4u;
+        case 6: case 7: case 9: case 0xB: return 8u;
+        default: return 0u;
+        }
+    };
+    const auto read_field = [&](std::uint8_t type, std::size_t at, UtfField &field) -> bool {
+        const std::size_t width = width_of(type);
+        if (width == 0u || at + width > d.size()) return false;
+        field.width = width;
+        if (type == 0xA) {
+            field.text = text_at(be32(d.data() + at));
+            return true;
+        }
+        if (type == 0xB) return true;
+        std::uint64_t v = 0u;
+        for (std::size_t i = 0; i < width; ++i) v = (v << 8u) | d[at + i];
+        field.value = v;
+        return true;
+    };
+    struct Column {
+        std::uint8_t flags{};
+        std::string name;
+        UtfField constant;
+    };
+    std::vector<Column> cols;
+    std::size_t at = 32u;
+    for (std::uint16_t c = 0; c < columns; ++c) {
+        if (at + 5u > d.size()) return false;
+        Column col{d[at], text_at(be32(d.data() + at + 1)), {}};
+        at += 5u;
+        if ((col.flags & 0xF0u) == 0x30u) {
+            if (!read_field(col.flags & 0x0Fu, at, col.constant)) return false;
+            at += col.constant.width;
+        }
+        cols.push_back(std::move(col));
+    }
+    for (std::uint32_t r = 0; r < count; ++r) {
+        std::size_t pos = rows_at + static_cast<std::size_t>(r) * row_length;
+        UtfRow row;
+        for (const Column &col : cols) {
+            if ((col.flags & 0xF0u) == 0x30u) {
+                row[col.name] = col.constant;
+            } else if ((col.flags & 0xF0u) == 0x50u) {
+                UtfField field;
+                if (!read_field(col.flags & 0x0Fu, pos, field)) return false;
+                field.at = pos;
+                pos += field.width;
+                row[col.name] = std::move(field);
+            }
+        }
+        rows.push_back(std::move(row));
+    }
+    return true;
+}
+
+// A chunk ("CPK ", "TOC "): its table as stored, unmasked, and whether it was masked.
+struct UtfChunk {
+    std::vector<std::uint8_t> stored;
+    std::vector<std::uint8_t> plain;
+    bool masked{};
+    std::vector<UtfRow> rows;
+};
+
+bool read_chunk(const Reader &read, std::uint64_t offset, const char *magic, UtfChunk &chunk) {
+    std::array<std::uint8_t, 16> head{};
+    if (read(offset, head.data(), head.size()) != head.size() || std::memcmp(head.data(), magic, 4) != 0) return false;
+    const std::uint64_t size = le32(head.data() + 8) | (static_cast<std::uint64_t>(le32(head.data() + 12)) << 32u);
+    if (size < 32u || size > (64u << 20u)) return false;
+    chunk.stored.resize(static_cast<std::size_t>(size));
+    if (read(offset + 16u, chunk.stored.data(), chunk.stored.size()) != chunk.stored.size()) return false;
+    chunk.plain = chunk.stored;
+    if (std::memcmp(chunk.plain.data(), "@UTF", 4) != 0) {
+        const auto mask = utf_mask(chunk.plain.size());
+        for (std::size_t i = 0; i < chunk.plain.size(); ++i) chunk.plain[i] ^= mask[i];
+        chunk.masked = true;
+    }
+    return parse_utf(chunk.plain, chunk.rows);
+}
+
+std::uint64_t field(const UtfRow &row, const char *name) {
+    const auto found = row.find(name);
+    return found == row.end() ? 0u : found->second.value;
+}
+std::string text_field(const UtfRow &row, const char *name) {
+    const auto found = row.find(name);
+    return found == row.end() ? std::string() : found->second.text;
+}
+std::string cpk_key(const UtfRow &row) {
+    const std::string dir = text_field(row, "DirName");
+    return upper(dir.empty() ? text_field(row, "FileName") : dir + "/" + text_field(row, "FileName"));
+}
+bool battle_voice(const UtfRow &row) { return upper(text_field(row, "FileName")).rfind(kBattleVoicePrefix, 0) == 0; }
+
+// The 16 bytes a file starts with in the game's cipher: four words of its keystream w[i+1] = 3 w[i] + 1.
+bool cipher_header(const std::uint8_t *p) {
+    const std::uint32_t a = le32(p), b = le32(p + 4), c = le32(p + 8), d = le32(p + 12);
+    return b == 3u * a + 1u && c == 3u * b + 1u && d == 3u * c + 1u;
+}
+
+// One CPK's file list.
+struct Cpk {
+    std::uint64_t toc{};
+    std::uint64_t base{};  // where FileOffset counts from
+    UtfChunk files;
+};
+
+std::optional<Cpk> read_cpk(const Reader &read, std::uint64_t file_size, std::string &why) {
+    UtfChunk header;
+    if (!read_chunk(read, 0u, "CPK ", header) || header.rows.empty()) {
+        why = "no CPK header";
+        return std::nullopt;
+    }
+    Cpk cpk;
+    cpk.toc = field(header.rows[0], "TocOffset");
+    const std::uint64_t content = field(header.rows[0], "ContentOffset");
+    if (cpk.toc == 0u || cpk.toc >= file_size || !read_chunk(read, cpk.toc, "TOC ", cpk.files)) {
+        why = "no file list (TOC)";
+        return std::nullopt;
+    }
+    for (const UtfRow &row : cpk.files.rows)
+        for (const char *name : {"FileOffset", "FileSize", "ExtractSize"})
+            if (row.find(name) == row.end() || row.at(name).at == std::string::npos) {
+                why = std::string("the file list has no per-file ") + name;
+                return std::nullopt;
+            }
+    // Which base puts a file's own start (CRILAYLA, or the cipher's header) at its offset.
+    bool found = false;
+    for (std::size_t r = 0; r < cpk.files.rows.size() && !found; ++r) {
+        const UtfRow &row = cpk.files.rows[r];
+        if (field(row, "FileSize") < 16u) continue;
+        for (const std::uint64_t base : {cpk.toc, content}) {
+            std::array<std::uint8_t, 16> head{};
+            if (read(base + field(row, "FileOffset"), head.data(), head.size()) != head.size()) continue;
+            if (std::memcmp(head.data(), "CRILAYLA", 8) == 0 || cipher_header(head.data())) {
+                cpk.base = base;
+                found = true;
+                break;
+            }
+        }
+        if (r > 64u) break;
+    }
+    if (!found) {
+        why = "can't tell where its file offsets count from";
+        return std::nullopt;
+    }
+    return cpk;
+}
+
+// ODIN.CPK as the game reads it: this release's bytes, its file list sending
+// the battle voice packs past its end, where the voice disc's copies are.
+struct CpkMix {
+    std::uint64_t own_size{};
+    std::uint64_t size{};
+    std::uint64_t table_at{};             // where the file list's table starts
+    std::vector<std::uint8_t> table;      // the file list's table as the game reads it
+    struct Part {
+        std::uint64_t start{};   // in the file the game reads
+        std::uint64_t length{};
+        std::uint64_t source{};  // in the voice disc's ODIN.CPK
+    };
+    std::vector<Part> parts;
+    std::size_t replaced{};
+    std::size_t packs{};
+    std::vector<std::string> kept;  // this release's packs the voice disc lacks
+};
+
+void put_be(std::vector<std::uint8_t> &table, const std::vector<std::uint8_t> *mask, const UtfField &at,
+            std::uint64_t value) {
+    for (std::size_t i = 0; i < at.width; ++i) {
+        const std::size_t pos = at.at + i;
+        auto byte = static_cast<std::uint8_t>(value >> (8u * (at.width - 1u - i)));
+        table[pos] = mask != nullptr ? static_cast<std::uint8_t>(byte ^ (*mask)[pos]) : byte;
+    }
+}
+
+struct OtherCpk {
+    std::uint64_t start{};  // ODIN.CPK on the voice disc
+    std::uint64_t size{};
+    struct Pack {
+        std::uint64_t offset{};  // in that ODIN.CPK
+        std::uint64_t size{};
+        std::uint64_t extract{};
+    };
+    std::unordered_map<std::string, Pack> packs;  // by DirName/FileName
+};
+
+std::shared_ptr<const CpkMix> build_cpk_mix(const Cpk &own, std::uint64_t own_size, const OtherCpk &other) {
+    auto mix = std::make_shared<CpkMix>();
+    mix->own_size = own_size;
+    mix->table_at = own.toc + 16u;
+    mix->table = own.files.stored;
+    const std::vector<std::uint8_t> mask = own.files.masked ? utf_mask(mix->table.size()) : std::vector<std::uint8_t>{};
+    std::uint64_t cursor = align(own_size);
+    for (const UtfRow &row : own.files.rows) {
+        if (!battle_voice(row)) continue;
+        ++mix->packs;
+        const auto found = other.packs.find(cpk_key(row));
+        if (found == other.packs.end()) {
+            mix->kept.push_back(text_field(row, "FileName"));
+            continue;
+        }
+        const OtherCpk::Pack &pack = found->second;
+        if (cursor < own.base) continue;
+        const std::uint64_t offset = cursor - own.base;
+        // The fields are only as wide as the table made them.
+        const auto fits = [](const UtfField &f, std::uint64_t v) { return f.width >= 8u || v < (std::uint64_t{1} << (8u * f.width)); };
+        if (!fits(row.at("FileOffset"), offset) || !fits(row.at("FileSize"), pack.size) ||
+            !fits(row.at("ExtractSize"), pack.extract)) {
+            mix->kept.push_back(text_field(row, "FileName"));
+            continue;
+        }
+        const std::vector<std::uint8_t> *m = own.files.masked ? &mask : nullptr;
+        put_be(mix->table, m, row.at("FileOffset"), offset);
+        put_be(mix->table, m, row.at("FileSize"), pack.size);
+        put_be(mix->table, m, row.at("ExtractSize"), pack.extract);
+        mix->parts.push_back({cursor, pack.size, pack.offset});
+        ++mix->replaced;
+        cursor = align(cursor + pack.size);
+    }
+    mix->size = mix->parts.empty() ? own_size : cursor;
+    return mix;
+}
+
+class CpkFile final : public hle_extension::FileFilter {
+public:
+    CpkFile(std::shared_ptr<const CpkMix> mix, hle_extension::DiscFileReader own, std::shared_ptr<OtherDisc> disc,
+            std::uint64_t other_start, std::uint64_t other_size)
+        : mix_(std::move(mix)), own_(std::move(own)), disc_(std::move(disc)), other_start_(other_start),
+          other_size_(other_size) {}
+
+    [[nodiscard]] std::uint64_t size() const override { return mix_->size; }
+
+    std::size_t read(std::uint64_t offset, std::uint8_t *destination, std::size_t length) override {
+        if (offset >= mix_->size) return 0u;
+        length = static_cast<std::size_t>(std::min<std::uint64_t>(length, mix_->size - offset));
+        const std::uint64_t end = offset + length;
+        // This release's bytes, then zeros past its end.
+        std::size_t got = 0u;
+        if (offset < mix_->own_size) {
+            const auto want = static_cast<std::size_t>(std::min<std::uint64_t>(length, mix_->own_size - offset));
+            got = own_(offset, destination, want);
+        }
+        if (got < length) std::memset(destination + got, 0, length - got);
+        // The file list as changed.
+        const std::uint64_t table_end = mix_->table_at + mix_->table.size();
+        if (offset < table_end && end > mix_->table_at) {
+            const std::uint64_t from = std::max(offset, mix_->table_at), to = std::min(end, table_end);
+            std::memcpy(destination + (from - offset), mix_->table.data() + (from - mix_->table_at),
+                        static_cast<std::size_t>(to - from));
+        }
+        // The voice disc's packs.
+        if (end > mix_->own_size) {
+            auto part = std::upper_bound(mix_->parts.begin(), mix_->parts.end(), offset,
+                                         [](std::uint64_t at, const CpkMix::Part &p) { return at < p.start; });
+            if (part != mix_->parts.begin()) --part;
+            for (; part != mix_->parts.end() && part->start < end; ++part) {
+                const std::uint64_t from = std::max(offset, part->start), to = std::min(end, part->start + part->length);
+                if (from >= to) continue;
+                disc_->read_at(other_start_, other_size_, part->source + (from - part->start),
+                               destination + (from - offset), static_cast<std::size_t>(to - from));
+            }
+        }
+        return length;
+    }
+
+private:
+    std::shared_ptr<const CpkMix> mix_;
+    hle_extension::DiscFileReader own_;
+    std::shared_ptr<OtherDisc> disc_;
+    std::uint64_t other_start_{};
+    std::uint64_t other_size_{};
+};
+
 struct VoiceState {
     std::shared_ptr<OtherDisc> other;
+    std::optional<OtherCpk> other_cpk;           // the voice disc's battle voice packs
+    std::shared_ptr<const CpkMix> cpk_mix;       // built at the first open
+    std::uint64_t cpk_for_size{};
+    bool cpk_given_up{};
     std::optional<Archive> other_archive;
     std::shared_ptr<const Layout> layout;  // built at the first open
     std::uint64_t layout_for_size{};       // this release's archive size it was built for
@@ -469,11 +808,45 @@ std::shared_ptr<hle_extension::FileFilter> open_movie(const std::string &path, s
     return std::make_shared<MovieFile>(found->second, std::move(own), state.other, donor_start, donor_size);
 }
 
+// ODIN.CPK with the voice disc's battle voice packs.
+std::shared_ptr<hle_extension::FileFilter> open_cpk(std::uint64_t size, hle_extension::DiscFileReader own) {
+    VoiceState &state = voice();
+    if (state.cpk_given_up || !state.other_cpk) return nullptr;
+    if (!state.cpk_mix || state.cpk_for_size != size) {
+        std::string why;
+        const auto mine = read_cpk(own, size, why);
+        if (!mine) {
+            std::cerr << "[vc2-voice] this release's ODIN.CPK can't be read (" << why << "): battle voices stay its own\n";
+            state.cpk_given_up = true;
+            return nullptr;
+        }
+        auto mix = build_cpk_mix(*mine, size, *state.other_cpk);
+        if (mix->replaced == 0u) {
+            std::cerr << "[vc2-voice] the voice disc has none of this release's " << mix->packs
+                      << " battle voice packs: battle voices stay its own\n";
+            state.cpk_given_up = true;
+            return nullptr;
+        }
+        std::cerr << "[vc2-voice] battle voices from the voice disc: " << mix->replaced << " of " << mix->packs
+                  << " packs (ODIN.CPK " << kBattleVoicePrefix << "*.MVP)";
+        if (!mix->kept.empty()) {
+            std::cerr << "; kept:";
+            for (std::size_t i = 0; i < mix->kept.size() && i < 20u; ++i) std::cerr << " " << mix->kept[i];
+        }
+        std::cerr << "\n";
+        state.cpk_mix = std::move(mix);
+        state.cpk_for_size = size;
+    }
+    return std::make_shared<CpkFile>(state.cpk_mix, std::move(own), state.other, state.other_cpk->start,
+                                     state.other_cpk->size);
+}
+
 std::shared_ptr<hle_extension::FileFilter> open_replacement(const std::string &path, std::uint64_t size,
                                                             hle_extension::DiscFileReader own) {
     const std::string name = upper(path);
     if (name.rfind(kMovieFolder, 0) == 0 && name.size() > 4u && name.compare(name.size() - 4u, 4u, ".PMF") == 0)
         return open_movie(path, size, std::move(own));
+    if (name == kCpkArchive) return open_cpk(size, std::move(own));
     if (name != kVoiceArchive) return nullptr;
     VoiceState &state = voice();
     if (state.given_up) return nullptr;
@@ -499,8 +872,12 @@ std::shared_ptr<hle_extension::FileFilter> open_replacement(const std::string &p
         state.announced = true;
         std::cerr << "[vc2-voice] voices from " << state.other->path.filename().string() << ": "
                   << state.layout->replaced << " of " << state.layout->total << " lines";
-        if (state.layout->replaced < state.layout->total)
-            std::cerr << " (the other " << state.layout->total - state.layout->replaced << " keep this release's voice)";
+        if (state.layout->replaced < state.layout->total) {
+            std::cerr << " (the other " << state.layout->total - state.layout->replaced << " keep this release's voice:";
+            for (std::size_t i = 0; i < state.layout->kept.size() && i < 20u; ++i) std::cerr << " " << state.layout->kept[i];
+            if (state.layout->kept.size() > 20u) std::cerr << " ...";
+            std::cerr << ")";
+        }
         std::cerr << "\n";
     }
     return std::make_shared<VoiceArchive>(state.layout, std::move(own), state.other);
@@ -552,6 +929,29 @@ void install_voice() {
             if (movie && !movie->directory)
                 (void)other->image->preload(static_cast<std::uint64_t>(movie->lba) * IsoImage::kSectorSize,
                                             movie->size, name + " " + file);
+        }
+    }
+    // The battle voices: the voice disc's ODIN.CPK and its packs.
+    if (const auto cpk = other->image->find(kCpkArchive); cpk && !cpk->directory) {
+        OtherCpk packs;
+        packs.start = static_cast<std::uint64_t>(cpk->lba) * IsoImage::kSectorSize;
+        packs.size = cpk->size;
+        OtherDisc *disc = other.get();
+        const Reader cpk_reader = [disc, start = packs.start, size = packs.size](std::uint64_t offset,
+                                                                               std::uint8_t *destination,
+                                                                               std::size_t length) {
+            return disc->read_at(start, size, offset, destination, length);
+        };
+        std::string cpk_why;
+        if (const auto theirs = read_cpk(cpk_reader, packs.size, cpk_why)) {
+            for (const UtfRow &row : theirs->files.rows)
+                if (battle_voice(row))
+                    packs.packs.emplace(cpk_key(row), OtherCpk::Pack{theirs->base + field(row, "FileOffset"),
+                                                                     field(row, "FileSize"), field(row, "ExtractSize")});
+            std::cerr << "[vc2-voice] voice disc battle voices: " << packs.packs.size() << " packs\n";
+            if (!packs.packs.empty()) state.other_cpk = std::move(packs);
+        } else {
+            std::cerr << "[vc2-voice] the voice disc's ODIN.CPK can't be read (" << cpk_why << "): battle voices stay this release's\n";
         }
     }
     state.other = std::move(other);

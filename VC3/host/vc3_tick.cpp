@@ -897,6 +897,12 @@ extern "C" float vc3_frame_scale(std::uint32_t pc, float value) noexcept {
         return value;
     }
     if (pc == 0x0890EA38u && intercept_stepped) return value;
+    // Inside an update vc3_attack_hold or vc3_manager_hold let through, which
+    // runs once per game frame of time, the move is a whole game frame's, as at
+    // the game's rate: scaling it too slowed it twice, so the sniper scope's
+    // fade in and out took longer at every higher frame rate (owner
+    // 2026-12-09: normal at 60/30, longer with each step up).
+    if (g_attack_step_set || g_manager_step_set) return value;
     const TickState &t = tick();
     // Meant per (interval / 59.94) s; a frame of ours is (step_base / 59.94) s:
     // value x step_base / interval (x 0.363 at 165 Hz, x 0.18 in combat).
@@ -913,10 +919,52 @@ extern "C" std::uint32_t vc3_frame_count(std::uint32_t pc, std::uint32_t amount)
     if (site == nullptr) return amount;
     ++site->calls;
     if (site->skipped) return amount;
+    // A held update (see vc3_frame_scale) gets the game frame's amount.
+    if (g_attack_step_set || g_manager_step_set) return amount;
     const TickState &t = tick();
     const double total = site->remainder + static_cast<double>(static_cast<std::int32_t>(amount)) *
                                                static_cast<double>(t.step_base) / static_cast<double>(t.game_interval);
     const double whole = total >= 0.0 ? std::floor(total + 1e-6) : std::ceil(total - 1e-6);
     site->remainder = total - whole;
     return static_cast<std::uint32_t>(static_cast<std::int32_t>(whole));
+}
+
+// The sniper scope's black fade (2026-12-09, as VC2's; cmake/vc3_sites.cmake
+// vc3_patch_scope_fade_sites): event 0x14 of the handler around 0x089A6CB8
+// moves a 10-unit timer (+0x7C) by the step and draws the black quad at timer
+// x 255 / 10: 10 PSP frames at the game's rate. At a high frame rate the
+// handler is not run every frame of ours, yet each run added one frame's step,
+// so the fade got longer with every rate. At a high rate each run now adds the
+// emulated time since that object's last run, in PSP frames (59.94 a second).
+// VC3_SCOPE_FADE_FIX=0 leaves the step; VC3_TRACE_SCOPE logs each run.
+extern "C" float vc3_scope_fade_step(std::uint32_t object, float step, std::uint32_t which) noexcept {
+    using namespace portablekit::vc3;
+    static const bool fix = [] {
+        const char *v = std::getenv("VC3_SCOPE_FADE_FIX");
+        return v == nullptr || std::string(v) != "0";
+    }();
+    static const bool trace = [] {
+        const char *v = std::getenv("VC3_TRACE_SCOPE");
+        return v != nullptr && *v != '\0' && std::string(v) != "0";
+    }();
+    static std::unordered_map<std::uint32_t, std::uint64_t> last;
+    if (last.size() > 256u) last.clear();
+    const std::uint64_t now = portablekit::kernel().now_us();
+    std::uint64_t &previous = last[object];
+    const bool first = previous == 0u || now < previous;
+    const std::uint64_t since = first ? 0u : now - previous;
+    previous = now;
+    float amount = step;
+    // Only at a high frame rate and within a running fade (a first run, or one
+    // after a pause of over 0.2 s, keeps the step); 0 when run again at once.
+    if (fix && g_step_sites_active && !first && since <= 200000u)
+        amount = static_cast<float>(static_cast<double>(since) * 59.94 / 1e6);
+    if (trace) {
+        static std::uint32_t lines = 0u;
+        if (++lines <= 2000u)
+            std::cerr << "[vc3-scope] fade " << (which == 3u ? "in" : "out") << " object 0x" << std::hex << object
+                      << std::dec << " t " << now << " us, since " << since << " us, step " << step << " -> " << amount
+                      << "\n";
+    }
+    return amount;
 }

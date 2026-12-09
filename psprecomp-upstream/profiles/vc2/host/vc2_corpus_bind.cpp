@@ -50,6 +50,7 @@ bool vc2_intro_skip(std::uint32_t site) noexcept;
 void vc2_state_request(std::uint32_t machine, std::uint32_t state, std::uint32_t caller) noexcept;
 bool vc2_continue_direct(std::uint32_t site) noexcept;
 std::uint32_t vc2_continue_newest() noexcept;
+float vc2_scope_fade_step(std::uint32_t object, float step, std::uint32_t which) noexcept;
 }
 
 namespace portablekit::vc2 {
@@ -86,6 +87,7 @@ constexpr Vc2CorpusHooks kHooks{
     &vc2_state_request,
     &vc2_continue_direct,
     &vc2_continue_newest,
+    &vc2_scope_fade_step,
 };
 
 // The library main.cpp loads for this edition (the same instance: a library

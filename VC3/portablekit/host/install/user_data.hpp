@@ -20,10 +20,10 @@ inline constexpr const char *kCopiedImageFile = "disc.iso";
 inline constexpr const char *kSetupMarkerFile = "setup-requested";
 inline constexpr const char *kSettingsFile = "settings.ini";
 
-// <prefix>_DATA_DIR when set, otherwise SDL_GetPrefPath() with the names the
-// profile gives (data_organization, data_application)
-// (or the same location computed by hand in a build without SDL). SDL creates
-// the directory if it does not exist yet.
+// <prefix>_DATA_DIR when set, otherwise the folder the profile names
+// (portable_data_folder) beside the executable: the game keeps everything it
+// writes with itself, never in the user's profile folders (Gallian Chronicles,
+// 2026-12-09). The directory is created if it does not exist yet.
 [[nodiscard]] std::filesystem::path user_data_directory();
 
 // Every key=value line of settings.ini. The installer owns disc_image; the

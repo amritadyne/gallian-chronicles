@@ -534,3 +534,24 @@ function(vc3_patch_continue_sites generated_dir)
         "if (vc3_continue_direct(7u)) goto L_08A730DC;  // Continue: no DLC notice after"
         "${declaration}" "Continue DLC done site")
 endfunction()
+
+# The sniper scope's black fade (2026-12-09, as VC2's 0x0897FD5C): event 0x14
+# of a handler (case at 0x089A6CB8) runs a 10-unit timer at +0x7C: mode 1 (+0x78)
+# adds the step (time block +28) until 10 (load at 0x089A6CE4), mode 2 takes it
+# off down to 0 (load at 0x089A6D3C); the black quad's alpha is timer x 255 /
+# 10. At a high frame rate it took longer with every rate (owner, 2026-12-09).
+# Right after each load, vc3_scope_fade_step(object, step, which) gives the
+# amount (host/vc3_tick.cpp).
+function(vc3_patch_scope_fade_sites generated_dir)
+    set(declaration "extern \"C\" float vc3_scope_fade_step(std::uint32_t object, float step, std::uint32_t which) noexcept;  // vc3 scope fade site")
+    vc3_patch_hook("${generated_dir}" L_089A6CE8
+        "ctx.gpr[4] = (16672u << 16u);"
+        "ctx.fpr[13] = vc3_scope_fade_step(ctx.gpr[16], ctx.fpr[13], 3u);  // scope fade in: the step to add"
+        "${declaration}"
+        "scope fade-in site")
+    vc3_patch_hook("${generated_dir}" L_089A6D40
+        "ctx.fpr[14] = std::bit_cast<float>(0u);"
+        "ctx.fpr[13] = vc3_scope_fade_step(ctx.gpr[16], ctx.fpr[13], 4u);  // scope fade out: the step to take off"
+        "${declaration}"
+        "scope fade-out site")
+endfunction()

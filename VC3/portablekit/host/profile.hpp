@@ -173,8 +173,11 @@ struct GameProfile {
     // Environment variables are read as "<env_prefix>_NAME", so every port has
     // its own set and two of them can run side by side without sharing state.
     const char *env_prefix;        // "MHP3RD"
-    const char *data_organization; // SDL_GetPrefPath organization
-    const char *data_application;  // SDL_GetPrefPath application
+    const char *data_organization; // where earlier builds kept their data (SDL_GetPrefPath organization),
+    const char *data_application;  // now only to point out that old folder (install/user_data.cpp)
+    // The data folder beside the executable when <prefix>_DATA_DIR is not set:
+    // the game is portable, it writes nothing outside its own folder.
+    const char *portable_data_folder = nullptr;
 
     // --- The one release the installer accepts -----------------------------
     const char *disc_id;                 // DISC_ID in PSP_GAME/PARAM.SFO

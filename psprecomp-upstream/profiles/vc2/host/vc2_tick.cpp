@@ -47,6 +47,7 @@
 // its own rate, spread over ours.
 
 #include "vc2_tick.hpp"
+#include "vc2_camera.hpp"
 #include "vc2_region.hpp"
 #include "vc2_settings.hpp"
 
@@ -595,10 +596,63 @@ void register_tick(HleRegistrar &hle) {
 
 }  // namespace portablekit::vc2
 
+// Scope fade trace (2026-12-09, diagnostic): VC2_TRACE_SCOPE=1 logs, once a
+// second, how often each whole-step / frame-scale / frame-count site was called
+// and on which guest thread, with Target Mode and the step, to find what the
+// sniper scope's fade runs on (it lasts longer at every higher frame rate).
+namespace {
+struct ScopeTrace {
+    bool on = false;
+    std::chrono::steady_clock::time_point window{};
+    std::unordered_map<std::uint64_t, std::uint64_t> counts;  // (kind << 32 | pc) -> calls this second
+    std::unordered_map<std::uint64_t, std::string> threads;   // the threads seen calling it
+    std::unordered_map<std::uint64_t, float> last;            // the last value
+    int lines = 0;
+};
+ScopeTrace &scope_trace() {
+    static ScopeTrace s = [] {
+        ScopeTrace t;
+        const char *v = std::getenv("VC2_TRACE_SCOPE");
+        t.on = v != nullptr && *v != '\0' && std::string(v) != "0";
+        if (t.on) std::cerr << "[vc2-scope] scope fade trace on\n";
+        return t;
+    }();
+    return s;
+}
+void trace_site(std::uint32_t kind, std::uint32_t pc, float value) {
+    ScopeTrace &s = scope_trace();
+    if (!s.on || s.lines > 3000) return;
+    const std::uint64_t key = (static_cast<std::uint64_t>(kind) << 32u) | pc;
+    ++s.counts[key];
+    s.last[key] = value;
+    if (const portablekit::Thread *thread = portablekit::kernel().current_thread()) {
+        std::string &names = s.threads[key];
+        if (names.find(thread->name) == std::string::npos && names.size() < 120u) names += (names.empty() ? "" : ",") + thread->name;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (s.window.time_since_epoch().count() == 0) s.window = now;
+    if (now - s.window < std::chrono::seconds(1)) return;
+    s.window = now;
+    const portablekit::vc2::TickState &t = portablekit::vc2::tick();
+    std::cerr << "[vc2-scope] second: Target Mode " << (portablekit::vc2::target_mode() ? "on" : "off") << ", step "
+              << t.step_base << ", interval " << t.game_interval << ";";
+    static const char *kinds[] = {"trunc", "scale", "count"};
+    for (const auto &[k, n] : s.counts) {
+        char pcs[16];
+        std::snprintf(pcs, sizeof pcs, "%08X", static_cast<unsigned>(k & 0xFFFFFFFFu));
+        std::cerr << " " << kinds[k >> 32u] << " " << pcs << " x" << n << " (" << s.last[k] << ", " << s.threads[k] << ")";
+    }
+    std::cerr << "\n";
+    ++s.lines;
+    s.counts.clear();
+}
+}  // namespace
+
 // Called by the patched generated code (cmake/vc2_step_sites.cmake) in place
 // of trunc.w.s at each site.
 extern "C" std::uint32_t vc2_step_trunc(std::uint32_t pc, float value) noexcept {
     using namespace portablekit::vc2;
+    trace_site(0u, pc, value);
     if (!g_step_sites_active || !std::isfinite(value)) return psp_trunc(value);
     // The battle HUD's morale gauge (EU 0x0896EC90 / 0x0896ECB4: its move is
     // trunc(step x 5), or x 4) is updated on the PSP's own vblank, about 60
@@ -800,6 +854,7 @@ extern "C" std::uint32_t vc2_attack_ready(std::uint32_t state, std::uint32_t rea
 
 extern "C" float vc2_frame_scale(std::uint32_t pc, float value) noexcept {
     using namespace portablekit::vc2;
+    trace_site(1u, pc, value);
     if (!g_step_sites_active) return value;
     if (FrameSite *site = frame_site(pc)) {
         ++site->calls;
@@ -813,6 +868,12 @@ extern "C" float vc2_frame_scale(std::uint32_t pc, float value) noexcept {
         return value;
     }
     if (pc == 0x088FDAB0u && intercept_stepped) return value;
+    // Inside an update vc2_attack_hold or vc2_manager_hold let through, which
+    // runs once per game frame of time, the move is a whole game frame's, as at
+    // the game's rate: scaling it too slowed it twice, so the sniper scope's
+    // fade in and out took longer at every higher frame rate (owner
+    // 2026-12-09: normal at 60/30, longer with each step up).
+    if (g_attack_step_set || g_manager_step_set) return value;
     const TickState &t = tick();
     // Meant per (interval / 59.94) s; a frame of ours is (step_base / 59.94) s:
     // value x step_base / interval (x 0.363 at 165 Hz, x 0.18 in combat).
@@ -824,15 +885,69 @@ extern "C" float vc2_frame_scale(std::uint32_t pc, float value) noexcept {
 // whole part or one more each frame and the right amount over time.
 extern "C" std::uint32_t vc2_frame_count(std::uint32_t pc, std::uint32_t amount) noexcept {
     using namespace portablekit::vc2;
+    trace_site(2u, pc, static_cast<float>(static_cast<std::int32_t>(amount)));
     if (!g_step_sites_active) return amount;
     FrameSite *site = frame_site(pc);
     if (site == nullptr) return amount;
     ++site->calls;
     if (site->skipped) return amount;
+    // A held update (see vc2_frame_scale) gets the game frame's amount.
+    if (g_attack_step_set || g_manager_step_set) return amount;
     const TickState &t = tick();
     const double total = site->remainder + static_cast<double>(static_cast<std::int32_t>(amount)) *
                                                static_cast<double>(t.step_base) / static_cast<double>(t.game_interval);
     const double whole = total >= 0.0 ? std::floor(total + 1e-6) : std::ceil(total - 1e-6);
     site->remainder = total - whole;
     return static_cast<std::uint32_t>(static_cast<std::int32_t>(whole));
+}
+
+// The sniper scope's black fade (2026-12-09; cmake/vc2_step_sites.cmake
+// vc2_patch_scope_fade_sites): event 0x14 of 0x0897FD5C moves a 10-unit timer
+// (+0x7C) by the step and draws the black quad at timer x 255 / 10. At the
+// game's rate: 5 frames at 30 FPS each way (owner's trace: 0x33 of alpha a
+// frame), i.e. 10 units in 1/6 s = PSP frames (59.94 a second). At a high
+// frame rate it got longer with every rate (165: 0.2 s; the alpha changing
+// only every 2-3 frames: the handler is not run every frame of ours, yet each
+// run adds only one frame's step). At a high rate each run now adds the
+// emulated time since that object's last run, in PSP frames, so the fade
+// lasts as at the game's rate however often it runs. VC2_SCOPE_FADE_FIX=0
+// leaves the step; VC2_TRACE_SCOPE logs each run. (which 1 / 2: the HUD panel
+// fade hooked by mistake at first, no longer patched.)
+extern "C" float vc2_scope_fade_step(std::uint32_t object, float step, std::uint32_t which) noexcept {
+    using namespace portablekit::vc2;
+    static const bool fix = [] {
+        const char *v = std::getenv("VC2_SCOPE_FADE_FIX");
+        return v == nullptr || std::string(v) != "0";
+    }();
+    static const bool trace = [] {
+        const char *v = std::getenv("VC2_TRACE_SCOPE");
+        return v != nullptr && *v != '\0' && std::string(v) != "0";
+    }();
+    struct Panel {
+        std::uint64_t last_us = 0u;
+    };
+    static std::unordered_map<std::uint32_t, Panel> panels;
+    if (panels.size() > 256u) panels.clear();
+    const std::uint64_t now = portablekit::kernel().now_us();
+    Panel &panel = panels[object];
+    const bool first = panel.last_us == 0u || now < panel.last_us;
+    const std::uint64_t since = first ? 0u : now - panel.last_us;
+    panel.last_us = now;
+    float amount = step;
+    // Only at a high frame rate, and only within a running fade (a first call
+    // or one after a pause of over 0.2 s keeps the step).
+    if (fix && g_step_sites_active && !first && since <= 200000u)
+        amount = static_cast<float>(static_cast<double>(since) * (which >= 3u ? 59.94 : 180.0) / 1e6);  // 0 when run again at once
+    if (trace) {
+        static std::uint32_t lines = 0u;
+        if (++lines <= 2000u) {
+            auto &m = portablekit::kernel().runtime().memory();
+            const std::uint32_t at = which >= 3u ? 0x7Cu : 0xC0u;
+            const float timer = m.contains(object + at, 4u) ? std::bit_cast<float>(m.load32(object + at)) : 0.0f;
+            std::cerr << "[vc2-scope] fade " << ((which & 1u) != 0u ? "in" : "out") << " object 0x" << std::hex << object << std::dec
+                      << " t " << now << " us, since " << since << " us, step " << step << " -> " << amount << ", timer "
+                      << timer << "\n";
+        }
+    }
+    return amount;
 }

@@ -136,3 +136,7 @@ extern "C" std::uint32_t vc2_continue_newest() noexcept {
     const Vc2CorpusHooks *h = hooks();
     return h != nullptr ? h->continue_newest() : 0u;
 }
+extern "C" float vc2_scope_fade_step(std::uint32_t object, float step, std::uint32_t which) noexcept {
+    const Vc2CorpusHooks *h = hooks();
+    return h != nullptr ? h->scope_fade_step(object, step, which) : step;
+}

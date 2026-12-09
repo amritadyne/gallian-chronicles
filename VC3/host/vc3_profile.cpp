@@ -939,9 +939,13 @@ const GameProfile &game() {
         .project_name = "Valkyria Chronicles 3",
         .env_prefix = "VC3",
         // Where the installer put the game data and saves in the earlier VC3
-        // builds (Codex's VC3Native): kept, so they are found again.
+        // builds (Codex's VC3Native, %APPDATA%): now only pointed out in the
+        // log, never used (the game is portable, owner 2026-12-09).
         .data_organization = "GallianChronicles",
         .data_application = "VC3Native",
+        // The data folder beside the executable unless the launcher names one
+        // (VC3_DATA_DIR), as the launcher's own default.
+        .portable_data_folder = "vc3-data",
         .disc_id = "ULJM05957",
         .disc_id_display = "ULJM-05957",
         .game_title = "Valkyria Chronicles 3 Extra Edition",
