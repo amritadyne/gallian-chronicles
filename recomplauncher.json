@@ -1,0 +1,1313 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Gallian Chronicles",
+  "repo": "amritadyne/gallian-chronicles",
+  "handles_discord_presence": true,
+  "inputs": [
+    {
+      "id": "vc2",
+      "label": "Your Valkyria Chronicles II disc image (.iso): Europe, North America or Japan",
+      "help": "An uncompressed .iso of your own UMD or PlayStation Store copy. It stays where it is: keep it there.",
+      "role": "game",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "iso"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vc3",
+      "label": "Your Valkyria Chronicles 3 disc image (.iso): Senjou no Valkyria 3 Extra Edition (Japan), or the ReTranslation v1.0.8 made from it",
+      "help": "An uncompressed .iso of your own copy (ULJM-05957, UMD or PlayStation Store). It stays where it is: keep it there.",
+      "role": "game",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "iso"
+          ]
+        }
+      ]
+    }
+  ],
+  "games": [
+    {
+      "id": "vc2",
+      "name": "Valkyria Chronicles II",
+      "inputs": [
+        "vc2"
+      ],
+      "args": [
+        "--play",
+        "vc2"
+      ],
+      "saves": [
+        "{install}/portablekit-data/ms0/PSP/SAVEDATA",
+        "{install}/portablekit-data-us/ms0/PSP/SAVEDATA",
+        "{install}/portablekit-data-jp/ms0/PSP/SAVEDATA"
+      ]
+    },
+    {
+      "id": "vc3",
+      "name": "Valkyria Chronicles 3",
+      "inputs": [
+        "vc3"
+      ],
+      "args": [
+        "--play",
+        "vc3"
+      ],
+      "saves": [
+        "{install}/vc3-data/ms0/PSP/SAVEDATA",
+        "{install}/editions/english/ms0/PSP/SAVEDATA"
+      ]
+    }
+  ],
+  "prepare": {
+    "program": [
+      "Gallian Chronicles.exe"
+    ],
+    "args": [
+      "--prepare",
+      "--vc2={input:vc2}",
+      "--vc3={input:vc3}"
+    ],
+    "label": "Checking your disc image and preparing the game from it"
+  },
+  "start": {
+    "program": [
+      "Gallian Chronicles.exe"
+    ]
+  },
+  "config": [
+    {
+      "id": "vc2",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{install}/portablekit-data/settings.ini",
+          "if": "{install}/portablekit-data/EBOOT.ELF"
+        },
+        {
+          "path": "{install}/portablekit-data-us/settings.ini",
+          "if": "{install}/portablekit-data-us/EBOOT.ELF"
+        },
+        {
+          "path": "{install}/portablekit-data-jp/settings.ini",
+          "if": "{install}/portablekit-data-jp/EBOOT.ELF"
+        },
+        {
+          "path": "{install}/portablekit-data/settings.ini"
+        }
+      ]
+    },
+    {
+      "id": "vc3",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{install}/vc3-data/settings.ini"
+        }
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "id": "vc2"
+    },
+    {
+      "id": "vc3"
+    }
+  ],
+  "settings": [
+    {
+      "id": "start_from",
+      "label": "Start at",
+      "help": "Continue goes straight into your most recent save, with no logos, title or menus.",
+      "in": "args",
+      "choices": [
+        {
+          "label": "Title screen"
+        },
+        {
+          "label": "Continue (most recent save)",
+          "args": [
+            "--continue"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vc2_display_mode",
+      "label": "Display mode",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "Windowed",
+          "set": {
+            "video.display_mode": "window"
+          }
+        },
+        {
+          "label": "Borderless windowed",
+          "set": {
+            "video.display_mode": "borderless"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "video.display_mode": "fullscreen"
+          }
+        }
+      ],
+      "defaults": {
+        "video.display_mode": "window"
+      },
+      "help": "Borderless is a frameless window covering the screen; Fullscreen is exclusive."
+    },
+    {
+      "id": "vc2_aspect",
+      "label": "Aspect ratio",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "Original (PSP)",
+          "set": {
+            "video.aspect": "original"
+          }
+        },
+        {
+          "label": "Fit window (widescreen)",
+          "set": {
+            "video.aspect": "fill"
+          }
+        },
+        {
+          "label": "16:9",
+          "set": {
+            "video.aspect": "16:9"
+          }
+        },
+        {
+          "label": "16:10",
+          "set": {
+            "video.aspect": "16:10"
+          }
+        },
+        {
+          "label": "4:3",
+          "set": {
+            "video.aspect": "4:3"
+          }
+        },
+        {
+          "label": "21:9 ultrawide",
+          "set": {
+            "video.aspect": "21:9"
+          }
+        },
+        {
+          "label": "32:9 super ultrawide",
+          "set": {
+            "video.aspect": "32:9"
+          }
+        },
+        {
+          "label": "Stretch to window",
+          "set": {
+            "video.aspect": "stretch"
+          }
+        }
+      ],
+      "defaults": {
+        "video.aspect": "original"
+      },
+      "help": "Widescreen shapes widen the 3D view; menus keep the PSP's shape."
+    },
+    {
+      "id": "vc2_resolution",
+      "label": "Render resolution",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "Match window",
+          "set": {
+            "video.resolution": "window"
+          }
+        },
+        {
+          "label": "272 (PSP)",
+          "set": {
+            "video.resolution": "272"
+          }
+        },
+        {
+          "label": "720",
+          "set": {
+            "video.resolution": "720"
+          }
+        },
+        {
+          "label": "1080",
+          "set": {
+            "video.resolution": "1080"
+          }
+        },
+        {
+          "label": "1440",
+          "set": {
+            "video.resolution": "1440"
+          }
+        },
+        {
+          "label": "2160 (4K)",
+          "set": {
+            "video.resolution": "2160"
+          }
+        }
+      ],
+      "defaults": {
+        "video.resolution": "window"
+      },
+      "help": "The lines the game is drawn at; higher costs more GPU time."
+    },
+    {
+      "id": "vc2_backgrounds",
+      "label": "Backgrounds",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "Original shape",
+          "set": {
+            "vc2.backgrounds": "original"
+          }
+        },
+        {
+          "label": "Zoom to fill",
+          "set": {
+            "vc2.backgrounds": "zoom"
+          }
+        },
+        {
+          "label": "Zoom to fill, movies too",
+          "set": {
+            "vc2.backgrounds": "zoom-movies"
+          }
+        }
+      ],
+      "defaults": {
+        "vc2.backgrounds": "original"
+      },
+      "help": "With a widescreen shape, zooms full-screen pictures to fill the window instead of showing black beside them."
+    },
+    {
+      "id": "vc2_vsync",
+      "label": "VSync",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "video.present_mode": "vsync"
+          }
+        },
+        {
+          "label": "Off, triple buffered",
+          "set": {
+            "video.present_mode": "mailbox"
+          }
+        },
+        {
+          "label": "Off, immediate (may tear)",
+          "set": {
+            "video.present_mode": "immediate"
+          }
+        }
+      ],
+      "defaults": {
+        "video.present_mode": "vsync"
+      }
+    },
+    {
+      "id": "vc2_tick_hz",
+      "label": "Frame rate",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "Game rate (30 / 60 FPS)",
+          "set": {
+            "vc2.tick_hz": "0"
+          }
+        },
+        {
+          "label": "60 FPS",
+          "set": {
+            "vc2.tick_hz": "60"
+          }
+        },
+        {
+          "label": "90 FPS",
+          "set": {
+            "vc2.tick_hz": "90"
+          }
+        },
+        {
+          "label": "120 FPS",
+          "set": {
+            "vc2.tick_hz": "120"
+          }
+        },
+        {
+          "label": "144 FPS",
+          "set": {
+            "vc2.tick_hz": "144"
+          }
+        },
+        {
+          "label": "165 FPS",
+          "set": {
+            "vc2.tick_hz": "165"
+          }
+        },
+        {
+          "label": "240 FPS",
+          "set": {
+            "vc2.tick_hz": "240"
+          }
+        },
+        {
+          "label": "Uncapped",
+          "set": {
+            "vc2.tick_hz": "uncapped"
+          }
+        }
+      ],
+      "defaults": {
+        "vc2.tick_hz": "0"
+      },
+      "help": "Smoother motion at normal game speed; Game rate is the PSP's own. Europe and North America releases only."
+    },
+    {
+      "id": "vc2_msaa",
+      "label": "Anti-aliasing",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video.msaa": "1"
+          }
+        },
+        {
+          "label": "MSAA 2x",
+          "set": {
+            "video.msaa": "2"
+          }
+        },
+        {
+          "label": "MSAA 4x",
+          "set": {
+            "video.msaa": "4"
+          }
+        },
+        {
+          "label": "MSAA 8x",
+          "set": {
+            "video.msaa": "8"
+          }
+        }
+      ],
+      "defaults": {
+        "video.msaa": "1"
+      },
+      "help": "Smooths the jagged edges of 3D models; higher costs more GPU time."
+    },
+    {
+      "id": "vc2_lod",
+      "label": "Level of detail",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "vc2.lod": "original"
+          }
+        },
+        {
+          "label": "Full detail",
+          "set": {
+            "vc2.lod": "full"
+          }
+        }
+      ],
+      "defaults": {
+        "vc2.lod": "original"
+      },
+      "help": "Original swaps in simpler models at a distance, as on PSP; Full detail always uses the best ones. Europe and North America releases only.",
+      "advanced": true
+    },
+    {
+      "id": "vc2_sharp_textures",
+      "label": "Texture filtering",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "Bilinear",
+          "set": {
+            "video.sharp_textures": "0"
+          }
+        },
+        {
+          "label": "Nearest (pixelated)",
+          "set": {
+            "video.sharp_textures": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video.sharp_textures": "0"
+      },
+      "advanced": true
+    },
+    {
+      "id": "vc2_sharp_screen",
+      "label": "Upscaling filter",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "Smooth",
+          "set": {
+            "video.sharp_screen": "0"
+          }
+        },
+        {
+          "label": "Sharp",
+          "set": {
+            "video.sharp_screen": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video.sharp_screen": "0"
+      },
+      "help": "How the picture is scaled to the window.",
+      "advanced": true
+    },
+    {
+      "id": "vc2_performance",
+      "label": "FPS counter",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video.performance": "off"
+          }
+        },
+        {
+          "label": "Simple",
+          "set": {
+            "video.performance": "fps"
+          }
+        },
+        {
+          "label": "Detailed",
+          "set": {
+            "video.performance": "overlay"
+          }
+        }
+      ],
+      "defaults": {
+        "video.performance": "off"
+      },
+      "help": "Detailed adds frame times, speed and a graph.",
+      "advanced": true
+    },
+    {
+      "id": "vc2_controls",
+      "label": "Controls",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "Modern (Valkyria Chronicles 4)",
+          "set": {
+            "vc2.controls": "modern"
+          }
+        },
+        {
+          "label": "Classic (PSP)",
+          "set": {
+            "vc2.controls": "classic"
+          }
+        }
+      ],
+      "defaults": {
+        "vc2.controls": "modern"
+      },
+      "help": "Modern is Valkyria Chronicles 4's layout with a free camera and RB / right click to aim; Classic is the PSP's. Europe and North America releases only."
+    },
+    {
+      "id": "vc2_prompts",
+      "label": "Button prompts",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "Automatic (the device used last)",
+          "set": {
+            "vc2.prompts": "auto"
+          }
+        },
+        {
+          "label": "PlayStation",
+          "set": {
+            "vc2.prompts": "playstation"
+          }
+        },
+        {
+          "label": "Xbox",
+          "set": {
+            "vc2.prompts": "xbox"
+          }
+        },
+        {
+          "label": "Keyboard and mouse",
+          "set": {
+            "vc2.prompts": "keyboard"
+          }
+        }
+      ],
+      "defaults": {
+        "vc2.prompts": "auto"
+      },
+      "help": "Which button icons the game shows."
+    },
+    {
+      "id": "vc2_music_volume",
+      "label": "Music volume",
+      "in": "vc2",
+      "group": "vc2",
+      "help": "The game's own music volume (0 to 10), the same as in its OPTIONS. Europe and North America releases only.",
+      "slider": {
+        "key": "vc2.music_volume",
+        "min": 0,
+        "max": 10,
+        "step": 1,
+        "format": "%g"
+      },
+      "defaults": {
+        "vc2.music_volume": "6"
+      }
+    },
+    {
+      "id": "vc2_sfx_volume",
+      "label": "Sound effects volume",
+      "in": "vc2",
+      "group": "vc2",
+      "help": "The game's own sound effects volume (0 to 10). Europe and North America releases only.",
+      "slider": {
+        "key": "vc2.sfx_volume",
+        "min": 0,
+        "max": 10,
+        "step": 1,
+        "format": "%g"
+      },
+      "defaults": {
+        "vc2.sfx_volume": "9"
+      }
+    },
+    {
+      "id": "vc2_voice_volume",
+      "label": "Voice volume",
+      "in": "vc2",
+      "group": "vc2",
+      "help": "The game's own voice volume (0 to 10). Europe and North America releases only.",
+      "slider": {
+        "key": "vc2.voice_volume",
+        "min": 0,
+        "max": 10,
+        "step": 1,
+        "format": "%g"
+      },
+      "defaults": {
+        "vc2.voice_volume": "10"
+      }
+    },
+    {
+      "id": "vc2_intro_skip",
+      "label": "Skip intro",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "vc2.intro_skip": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "vc2.intro_skip": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "vc2.intro_skip": "off"
+      },
+      "help": "Goes from the start-up notices straight to the title, without the SEGA logo and the opening movie."
+    },
+    {
+      "id": "vc2_discord",
+      "label": "Discord status",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vc2.discord": "on"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vc2.discord": "off"
+          }
+        }
+      ],
+      "defaults": {
+        "vc2.discord": "on"
+      },
+      "help": "Shows what you are playing on your Discord profile while Discord runs on this PC."
+    },
+    {
+      "id": "vc2_detailed_log",
+      "label": "Detailed log",
+      "in": "vc2",
+      "group": "vc2",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "log.detailed": "off"
+          }
+        },
+        {
+          "label": "On (for bug reports)",
+          "set": {
+            "log.detailed": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "log.detailed": "off"
+      },
+      "help": "On also records frame statistics and your inputs in the log, to help track down a bug.",
+      "advanced": true
+    },
+    {
+      "id": "vc3_display_mode",
+      "label": "Display mode",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "Windowed",
+          "set": {
+            "video.display_mode": "window"
+          }
+        },
+        {
+          "label": "Borderless windowed",
+          "set": {
+            "video.display_mode": "borderless"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "video.display_mode": "fullscreen"
+          }
+        }
+      ],
+      "defaults": {
+        "video.display_mode": "window"
+      },
+      "help": "Borderless is a frameless window covering the screen; Fullscreen is exclusive."
+    },
+    {
+      "id": "vc3_aspect",
+      "label": "Aspect ratio",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "Original (PSP)",
+          "set": {
+            "video.aspect": "original"
+          }
+        },
+        {
+          "label": "Fit window (widescreen)",
+          "set": {
+            "video.aspect": "fill"
+          }
+        },
+        {
+          "label": "16:9",
+          "set": {
+            "video.aspect": "16:9"
+          }
+        },
+        {
+          "label": "16:10",
+          "set": {
+            "video.aspect": "16:10"
+          }
+        },
+        {
+          "label": "4:3",
+          "set": {
+            "video.aspect": "4:3"
+          }
+        },
+        {
+          "label": "21:9 ultrawide",
+          "set": {
+            "video.aspect": "21:9"
+          }
+        },
+        {
+          "label": "32:9 super ultrawide",
+          "set": {
+            "video.aspect": "32:9"
+          }
+        },
+        {
+          "label": "Stretch to window",
+          "set": {
+            "video.aspect": "stretch"
+          }
+        }
+      ],
+      "defaults": {
+        "video.aspect": "original"
+      },
+      "help": "Widescreen shapes widen the 3D view; menus keep the PSP's shape."
+    },
+    {
+      "id": "vc3_resolution",
+      "label": "Render resolution",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "Match window",
+          "set": {
+            "video.resolution": "window"
+          }
+        },
+        {
+          "label": "272 (PSP)",
+          "set": {
+            "video.resolution": "272"
+          }
+        },
+        {
+          "label": "720",
+          "set": {
+            "video.resolution": "720"
+          }
+        },
+        {
+          "label": "1080",
+          "set": {
+            "video.resolution": "1080"
+          }
+        },
+        {
+          "label": "1440",
+          "set": {
+            "video.resolution": "1440"
+          }
+        },
+        {
+          "label": "2160 (4K)",
+          "set": {
+            "video.resolution": "2160"
+          }
+        }
+      ],
+      "defaults": {
+        "video.resolution": "window"
+      },
+      "help": "The lines the game is drawn at; higher costs more GPU time."
+    },
+    {
+      "id": "vc3_backgrounds",
+      "label": "Backgrounds",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "Original shape",
+          "set": {
+            "vc3.backgrounds": "original"
+          }
+        },
+        {
+          "label": "Zoom to fill",
+          "set": {
+            "vc3.backgrounds": "zoom"
+          }
+        },
+        {
+          "label": "Zoom to fill, movies too",
+          "set": {
+            "vc3.backgrounds": "zoom-movies"
+          }
+        }
+      ],
+      "defaults": {
+        "vc3.backgrounds": "original"
+      },
+      "help": "With a widescreen shape, zooms full-screen pictures to fill the window instead of showing black beside them."
+    },
+    {
+      "id": "vc3_vsync",
+      "label": "VSync",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "video.present_mode": "vsync"
+          }
+        },
+        {
+          "label": "Off, triple buffered",
+          "set": {
+            "video.present_mode": "mailbox"
+          }
+        },
+        {
+          "label": "Off, immediate (may tear)",
+          "set": {
+            "video.present_mode": "immediate"
+          }
+        }
+      ],
+      "defaults": {
+        "video.present_mode": "vsync"
+      }
+    },
+    {
+      "id": "vc3_tick_hz",
+      "label": "Frame rate",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "Game rate (30 / 60 FPS)",
+          "set": {
+            "vc3.tick_hz": "0"
+          }
+        },
+        {
+          "label": "60 FPS",
+          "set": {
+            "vc3.tick_hz": "60"
+          }
+        },
+        {
+          "label": "90 FPS",
+          "set": {
+            "vc3.tick_hz": "90"
+          }
+        },
+        {
+          "label": "120 FPS",
+          "set": {
+            "vc3.tick_hz": "120"
+          }
+        },
+        {
+          "label": "144 FPS",
+          "set": {
+            "vc3.tick_hz": "144"
+          }
+        },
+        {
+          "label": "165 FPS",
+          "set": {
+            "vc3.tick_hz": "165"
+          }
+        },
+        {
+          "label": "240 FPS",
+          "set": {
+            "vc3.tick_hz": "240"
+          }
+        },
+        {
+          "label": "Uncapped",
+          "set": {
+            "vc3.tick_hz": "uncapped"
+          }
+        }
+      ],
+      "defaults": {
+        "vc3.tick_hz": "0"
+      },
+      "help": "Smoother motion at normal game speed; Game rate is the PSP's own."
+    },
+    {
+      "id": "vc3_msaa",
+      "label": "Anti-aliasing",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video.msaa": "1"
+          }
+        },
+        {
+          "label": "MSAA 2x",
+          "set": {
+            "video.msaa": "2"
+          }
+        },
+        {
+          "label": "MSAA 4x",
+          "set": {
+            "video.msaa": "4"
+          }
+        },
+        {
+          "label": "MSAA 8x",
+          "set": {
+            "video.msaa": "8"
+          }
+        }
+      ],
+      "defaults": {
+        "video.msaa": "1"
+      },
+      "help": "Smooths the jagged edges of 3D models; higher costs more GPU time."
+    },
+    {
+      "id": "vc3_lod",
+      "label": "Level of detail",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "vc3.lod": "original"
+          }
+        },
+        {
+          "label": "Full detail",
+          "set": {
+            "vc3.lod": "full"
+          }
+        }
+      ],
+      "defaults": {
+        "vc3.lod": "original"
+      },
+      "help": "Original swaps in simpler models at a distance, as on PSP; Full detail always uses the best ones.",
+      "advanced": true
+    },
+    {
+      "id": "vc3_sharp_textures",
+      "label": "Texture filtering",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "Bilinear",
+          "set": {
+            "video.sharp_textures": "0"
+          }
+        },
+        {
+          "label": "Nearest (pixelated)",
+          "set": {
+            "video.sharp_textures": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video.sharp_textures": "0"
+      },
+      "advanced": true
+    },
+    {
+      "id": "vc3_sharp_screen",
+      "label": "Upscaling filter",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "Smooth",
+          "set": {
+            "video.sharp_screen": "0"
+          }
+        },
+        {
+          "label": "Sharp",
+          "set": {
+            "video.sharp_screen": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video.sharp_screen": "0"
+      },
+      "help": "How the picture is scaled to the window.",
+      "advanced": true
+    },
+    {
+      "id": "vc3_performance",
+      "label": "FPS counter",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video.performance": "off"
+          }
+        },
+        {
+          "label": "Simple",
+          "set": {
+            "video.performance": "fps"
+          }
+        },
+        {
+          "label": "Detailed",
+          "set": {
+            "video.performance": "overlay"
+          }
+        }
+      ],
+      "defaults": {
+        "video.performance": "off"
+      },
+      "help": "Detailed adds frame times, speed and a graph.",
+      "advanced": true
+    },
+    {
+      "id": "vc3_controls",
+      "label": "Controls",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "Modern (Valkyria Chronicles 4)",
+          "set": {
+            "vc3.controls": "modern"
+          }
+        },
+        {
+          "label": "Classic (PSP)",
+          "set": {
+            "vc3.controls": "classic"
+          }
+        }
+      ],
+      "defaults": {
+        "vc3.controls": "modern"
+      },
+      "help": "Modern is Valkyria Chronicles 4's layout with a free camera and RB / right click to aim; Classic is the PSP's."
+    },
+    {
+      "id": "vc3_prompts",
+      "label": "Button prompts",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "Automatic (the device used last)",
+          "set": {
+            "vc3.prompts": "auto"
+          }
+        },
+        {
+          "label": "PlayStation",
+          "set": {
+            "vc3.prompts": "playstation"
+          }
+        },
+        {
+          "label": "Xbox",
+          "set": {
+            "vc3.prompts": "xbox"
+          }
+        },
+        {
+          "label": "Keyboard and mouse",
+          "set": {
+            "vc3.prompts": "keyboard"
+          }
+        }
+      ],
+      "defaults": {
+        "vc3.prompts": "auto"
+      },
+      "help": "Which button icons the game shows."
+    },
+    {
+      "id": "vc3_music_volume",
+      "label": "Music volume",
+      "in": "vc3",
+      "group": "vc3",
+      "help": "The game's own music volume (0 to 10), the same as in its OPTIONS.",
+      "slider": {
+        "key": "vc3.music_volume",
+        "min": 0,
+        "max": 10,
+        "step": 1,
+        "format": "%g"
+      },
+      "defaults": {
+        "vc3.music_volume": "6"
+      }
+    },
+    {
+      "id": "vc3_sfx_volume",
+      "label": "Sound effects volume",
+      "in": "vc3",
+      "group": "vc3",
+      "help": "The game's own sound effects volume (0 to 10).",
+      "slider": {
+        "key": "vc3.sfx_volume",
+        "min": 0,
+        "max": 10,
+        "step": 1,
+        "format": "%g"
+      },
+      "defaults": {
+        "vc3.sfx_volume": "9"
+      }
+    },
+    {
+      "id": "vc3_voice_volume",
+      "label": "Voice volume",
+      "in": "vc3",
+      "group": "vc3",
+      "help": "The game's own voice volume (0 to 10).",
+      "slider": {
+        "key": "vc3.voice_volume",
+        "min": 0,
+        "max": 10,
+        "step": 1,
+        "format": "%g"
+      },
+      "defaults": {
+        "vc3.voice_volume": "10"
+      }
+    },
+    {
+      "id": "vc3_intro_skip",
+      "label": "Skip intro",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "vc3.intro_skip": "off"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "vc3.intro_skip": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "vc3.intro_skip": "off"
+      },
+      "help": "Goes from the start-up notices straight to the title, without the SEGA logo and the opening movie."
+    },
+    {
+      "id": "vc3_discord",
+      "label": "Discord status",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "vc3.discord": "on"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "vc3.discord": "off"
+          }
+        }
+      ],
+      "defaults": {
+        "vc3.discord": "on"
+      },
+      "help": "Shows what you are playing on your Discord profile while Discord runs on this PC."
+    },
+    {
+      "id": "vc3_detailed_log",
+      "label": "Detailed log",
+      "in": "vc3",
+      "group": "vc3",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "log.detailed": "off"
+          }
+        },
+        {
+          "label": "On (for bug reports)",
+          "set": {
+            "log.detailed": "on"
+          }
+        }
+      ],
+      "defaults": {
+        "log.detailed": "off"
+      },
+      "help": "On also records frame statistics and your inputs in the log, to help track down a bug.",
+      "advanced": true
+    }
+  ],
+  "exit_codes": {
+    "2": "Gallian Chronicles was started with arguments it doesn't know.",
+    "4": "This game isn't set up in this folder yet. Set it up again from your disc image."
+  }
+}
